@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../data/domain.dart';
 import '../data/reminder.dart';
 import '../domain/repeat_rule.dart';
+import 'text_length_hint.dart';
 
 /// V4.1 批次 3：**提醒编辑弹窗**（新建 / 编辑共用）。
 ///
@@ -163,7 +164,17 @@ class _ReminderEditDialogState extends State<ReminderEditDialog> {
               key: const Key('reminder_detail_field'),
               controller: _detailController,
               decoration: const InputDecoration(labelText: '备注（可空）'),
+              onChanged: (_) => setState(() {}),
             ),
+            if (longTextHint(_detailController.text) != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  longTextHintText,
+                  key: const Key('reminder_detail_length_hint'),
+                  style: const TextStyle(fontSize: 12, color: Colors.orange),
+                ),
+              ),
             const SizedBox(height: 8),
             OutlinedButton.icon(
               key: const Key('reminder_due_pick'),

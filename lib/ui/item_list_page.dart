@@ -52,6 +52,10 @@ class _ItemListPageState extends State<ItemListPage> {
   String? _error;
   bool _busy = false;
 
+  /// V4.4.0（+39 P1-3）：明细页分批渲染数（首屏 50，滚到底加 50）。
+  /// 查询/统计/导出仍走全量——这里只限制一次画多少。
+  int _visibleCount = 50;
+
   /// V3.10：数量三口径（按物品 id 索引）。
   Map<int, QuantityInfo> _quantities = const <int, QuantityInfo>{};
 
@@ -84,6 +88,7 @@ class _ItemListPageState extends State<ItemListPage> {
         _rows = rows;
         _quantities = quantities;
         _loans = loans.where((l) => !l.isReturned).toList(growable: false);
+        _visibleCount = 50;
         _error = null;
       });
     } on Exception catch (e) {
@@ -402,11 +407,19 @@ class _ItemListPageState extends State<ItemListPage> {
         ),
       );
     }
-    return ListView.builder(
-      key: const Key('detail_list'),
-      padding: const EdgeInsets.only(bottom: 16),
-      itemCount: rows.length,
-      itemBuilder: (context, index) {
+    return NotificationListener<ScrollNotification>(
+      onNotification: (n) {
+        if (n is ScrollUpdateNotification && n.metrics.extentAfter < 120 &&
+            _visibleCount < 100000) {
+          setState(() => _visibleCount += 50);
+        }
+        return false;
+      },
+      child: ListView.builder(
+        key: const Key('detail_list'),
+        padding: const EdgeInsets.only(bottom: 16),
+        itemCount: rows.length < _visibleCount ? rows.length : _visibleCount,
+        itemBuilder: (context, index) {
         final row = rows[index];
         // V3.6：左滑软删（决策点①A：与删除按钮同语义，均进回收站）。
         // confirmDismiss 必须 await 二次确认防误触；确认后走 deleteItem
@@ -471,6 +484,7 @@ class _ItemListPageState extends State<ItemListPage> {
           ),
         );
       },
+      ),
     );
   }
 }

@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import '../data/backup_gateway.dart';
 import '../domain/backup_archiver.dart';
 import '../domain/full_system_backup.dart';
+import 'backup_size_hint.dart';
 
 /// V4.2.1（+34）：全系统备份操作块——生活区 + 工作区**一份文件**。
 ///
@@ -78,9 +79,10 @@ class _FullSystemBackupPanelState extends State<FullSystemBackupPanel> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(rotated == null
+          content: Text('${rotated == null
               ? '已保存：$fileName（含生活区+工作区）'
-              : '已保存：$fileName · 备份轮转，删除最旧备份 $rotated（本地保留最近 ${widget.archiver?.keepCount ?? 3} 份）'),
+              : '已保存：$fileName · 备份轮转，删除最旧备份 $rotated（本地保留最近 ${widget.archiver?.keepCount ?? 3} 份）'}'
+              ' · ${backupSizeHint(bytes.length)}'),
         ),
       );
     } on ArgumentError catch (e) {
@@ -120,10 +122,11 @@ class _FullSystemBackupPanelState extends State<FullSystemBackupPanel> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(rotated == null
+          content: Text('${rotated == null
               ? '备份已生成：${path.split('/').last.split('\\').last}'
               : '备份已生成：${path.split('/').last.split('\\').last}'
-                  ' · 备份轮转，删除最旧备份 $rotated（本地保留最近 ${widget.archiver?.keepCount ?? 3} 份）'),
+                  ' · 备份轮转，删除最旧备份 $rotated（本地保留最近 ${widget.archiver?.keepCount ?? 3} 份）'}'
+              ' · ${backupSizeHint(utf8.encode(json).length)}'),
         ),
       );
     } on ArgumentError catch (e) {

@@ -9,6 +9,7 @@ import '../data/domain.dart';
 import '../data/inventory_database.dart';
 import '../data/inventory_repository.dart';
 import '../domain/backup_integrity.dart';
+import 'backup_size_hint.dart';
 
 /// 备份/恢复/Excel 导出操作块（可复用）。
 ///
@@ -93,7 +94,7 @@ class _BackupActionsState extends State<BackupActions> {
         return;
       }
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('已保存：$fileName')),
+        SnackBar(content: Text('已保存：$fileName · ${backupSizeHint(bytes.length)}')),
       );
     } on ArgumentError catch (e) {
       // P0-2：完整性校验不通过——坏数据绝不写进备份文件。
@@ -123,14 +124,15 @@ class _BackupActionsState extends State<BackupActions> {
     try {
       final backup = await widget.repository.exportBackup();
       BackupIntegrity.ensureValid(backup, knowledge: false);
-      final path = await _gateway
-          .writeBackupFile(const JsonEncoder.withIndent('  ').convert(backup));
+      final backupJson = const JsonEncoder.withIndent('  ').convert(backup);
+      final path = await _gateway.writeBackupFile(backupJson);
       await _gateway.shareFile(path);
       if (!mounted) return;
+      final sizeHint = backupSizeHint(utf8.encode(backupJson).length);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           // 路径分隔符双兼容（Windows \ 与 POSIX /），只取文件名展示。
-          content: Text('备份已生成：${path.split('/').last.split('\\').last}'),
+          content: Text('备份已生成：${path.split('/').last.split('\\').last} · $sizeHint'),
         ),
       );
     } on ArgumentError catch (e) {

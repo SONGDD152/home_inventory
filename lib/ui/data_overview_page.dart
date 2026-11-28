@@ -1,0 +1,200 @@
+// ignore_for_file: deprecated_member_use
+// Flutter 3.50 将 material.dart 标记为 deprecated，Material 组件本版本仍可用。
+import 'package:flutter/material.dart';
+
+/// V4.4.0（+39 P2-6）数据概况快照。
+///
+/// 组合根（home_page）负责从各域仓储/知识库/备份目录汇总；本页只展示，
+/// **不持任何仓储**（概览边界铁律沿用：UI 不写业务、只收数据）。
+class DataOverviewStats {
+  const DataOverviewStats({
+    required this.itemCount,
+    required this.stock,
+    required this.lent,
+    required this.trashCount,
+    required this.knowledgeEntries,
+    required this.unripe,
+    required this.halfRipe,
+    required this.ripe,
+    required this.creativeEntries,
+    required this.backupCount,
+    required this.backupBytes,
+    required this.dbBytes,
+  });
+
+  /// 物品总件数（生活+工作活跃物品）。
+  final int itemCount;
+
+  /// 在库数（items.quantity 权威口径）。
+  final int stock;
+
+  /// 在借数（loans 未还汇总，只展示）。
+  final int lent;
+
+  /// 回收站行数（物品 + 借出记录 + 部分废弃流水）。
+  final int trashCount;
+
+  /// 知识条目总数。
+  final int knowledgeEntries;
+
+  /// 成熟度三档分布（🟤青果 / 🟡半熟 / 🔴熟果，手动标）。
+  final int unripe;
+  final int halfRipe;
+  final int ripe;
+
+  /// 创作表达条目数。
+  final int creativeEntries;
+
+  /// 本地备份内档份数与总字节数。
+  final int backupCount;
+  final int backupBytes;
+
+  /// 三本数据库文件大小（键=库文件名）。
+  final Map<String, int> dbBytes;
+}
+
+/// 数据概况页：纯展示 + 刷新按钮，数据由 [loadStats] 注入。
+class DataOverviewPage extends StatefulWidget {
+  const DataOverviewPage({
+    super.key,
+    required this.loadStats,
+  });
+
+  final Future<DataOverviewStats> Function() loadStats;
+
+  @override
+  State<DataOverviewPage> createState() => _DataOverviewPageState();
+}
+
+class _DataOverviewPageState extends State<DataOverviewPage> {
+  DataOverviewStats? _stats;
+  String? _error;
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() => _loading = true);
+    try {
+      final stats = await widget.loadStats();
+      if (!mounted) return;
+      setState(() {
+        _stats = stats;
+        _error = null;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = '加载失败：$e';
+        _loading = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('数据概况'),
+        actions: <Widget>[
+          IconButton(
+            key: const Key('data_overview_refresh'),
+            icon: const Icon(Icons.refresh),
+            tooltip: '刷新',
+            onPressed: _load,
+          ),
+        ],
+      ),
+      body: SafeArea(
+        child: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : _error != null
+                ? Center(
+                    key: const Key('data_overview_error'),
+                    child: Text(_error!),
+                  )
+                : _buildStats(_stats!),
+      ),
+    );
+  }
+
+  Widget _section(String key, String title, List<Widget> rows) {
+    return Card(
+      key: Key(key),
+      margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Text(title,
+                style: const TextStyle(
+                    fontSize: 15, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 8),
+            ...rows,
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _row(String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: <Widget>[
+          Text(label, style: const TextStyle(fontSize: 13, color: Colors.grey)),
+          Text(value,
+              key: Key('data_overview_${label.replaceAll(' ', '_')}'),
+              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildStats(DataOverviewStats s) {
+    return ListView(
+      key: const Key('data_overview_list'),
+      padding: const EdgeInsets.only(bottom: 24),
+      children: <Widget>[
+        _section('data_overview_items', '物品（生活 + 工作）', <Widget>[
+          _row('物品总数', '${s.itemCount} 件'),
+          _row('在库', '${s.stock} 个'),
+          _row('借出', '${s.lent} 个'),
+          _row('回收站', '${s.trashCount} 条'),
+        ]),
+        _section('data_overview_knowledge', '知识', <Widget>[
+          _row('条目总数', '${s.knowledgeEntries} 条'),
+          _row('青果', '${s.unripe} 条'),
+          _row('半熟', '${s.halfRipe} 条'),
+          _row('熟果', '${s.ripe} 条'),
+          _row('创作表达', '${s.creativeEntries} 条'),
+        ]),
+        _section('data_overview_storage', '本地存储', <Widget>[
+          _row('备份文件', '${s.backupCount} 份 · ${_mb(s.backupBytes)}'),
+          for (final entry in s.dbBytes.entries)
+            _row(entry.key, _kb(entry.value)),
+        ]),
+        const Padding(
+          padding: EdgeInsets.fromLTRB(20, 12, 20, 0),
+          child: Text(
+            '纯单机统计：备份只计应用内档目录（用户自选保存位置 App 无权枚举）；'
+            '数据库大小为本机文件占用，不涉及联网。',
+            style: TextStyle(fontSize: 12, color: Colors.grey),
+          ),
+        ),
+      ],
+    );
+  }
+
+  static String _mb(int bytes) =>
+      '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB';
+  static String _kb(int bytes) =>
+      '${(bytes / 1024).toStringAsFixed(1)} KB';
+}

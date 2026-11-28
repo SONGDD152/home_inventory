@@ -1,6 +1,9 @@
 // ignore_for_file: deprecated_member_use
 // Flutter 3.50 将 material.dart 标记为 deprecated，Material 组件本版本仍可用。
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:sqflite/sqflite.dart';
 
 import '../data/daily_report_service.dart';
 import '../data/domain.dart';
@@ -13,6 +16,7 @@ import '../data/phrase_parser.dart';
 import '../data/reminder.dart';
 import '../data/reminder_repository.dart';
 import '../domain/domain_hub.dart';
+import '../domain/backup_archiver.dart';
 import '../domain/full_system_backup.dart';
 import '../domain/overview_reader.dart';
 import '../domain/reminder_editor.dart';
@@ -21,6 +25,7 @@ import '../domain/reminder_sources.dart';
 import '../domain/todo_state_writer.dart';
 import 'calibration_page.dart';
 import 'data_management_page.dart';
+import 'data_overview_page.dart';
 import 'daily_report_page.dart';
 import 'home_module.dart';
 import 'item_list_page.dart';
@@ -2205,6 +2210,18 @@ class _HomePageState extends State<HomePage> {
                   await _onBackupRestored();
                 },
               ),
+              // V4.4.0（+39 P2-6）：数据概况（本仓无独立设置页，抽屉即
+              // 唯一设置类入口；沿用 drawer_backup 的 push 模式）。
+              ListTile(
+                key: const Key('drawer_data_overview'),
+                leading: const Icon(Icons.insights_outlined),
+                title: const Text('数据概况'),
+                subtitle: const Text('物品 / 知识 / 本地备份占用'),
+                onTap: () {
+                  Navigator.of(context).pop();
+                  _push(DataOverviewPage(loadStats: _loadDataOverviewStats));
+                },
+              ),
               // V3.7：借出管理（元宝决策③A，排最后；不动五模块底栏）。
               ListTile(
                 key: const Key('drawer_loans'),
@@ -2503,6 +2520,84 @@ class _HomePageState extends State<HomePage> {
   ///
   /// 组合根构建注入——概览只收 Widget 不持仓储（写边界铁律）：
   /// 生活/工作仓储、全系统备份服务都在这里取，写操作走各区块
+  /// V4.4.0（+39 P2-6）：数据概况统计——组合根汇总三域，页面只展示。
+  /// 纯本地读取：仓储句柄走能力过滤后的 [_storageRepositories]；
+  /// 知识走 knowledgeStore；备份/数据库只统计本机文件。
+  Future<DataOverviewStats> _loadDataOverviewStats() async {
+    var itemCount = 0;
+    var stock = 0;
+    var lent = 0;
+    var trash = 0;
+
+    Future<void> countRepo(InventoryRepository repo) async {
+      final quantities = await repo.getAllQuantityInfo();
+      itemCount += quantities.length;
+      for (final q in quantities.values) {
+        stock += q.stock;
+        lent += q.lent;
+      }
+      trash += (await repo.getDeletedItems()).length;
+      trash += (await repo.getDeletedLoans()).length;
+      trash += (await repo.getDiscards()).length;
+    }
+
+    final repos = _storageRepositories();
+    if (repos.isEmpty) {
+      await countRepo(widget.repository); // 单域形态（单测/旧链路）
+    } else {
+      for (final repo in repos.values) {
+        await countRepo(repo);
+      }
+    }
+
+    var unripe = 0;
+    var halfRipe = 0;
+    var ripe = 0;
+    var creativeEntries = 0;
+    final store = widget.knowledgeStore;
+    if (store != null) {
+      for (final subject in await store.subjects()) {
+        final c = await store.fruitCountOf(subject['id'] as int);
+        unripe += c['unripe'] ?? 0;
+        halfRipe += c['half'] ?? 0;
+        ripe += c['ripe'] ?? 0;
+      }
+      for (final topic in await store.creativeTopics()) {
+        creativeEntries +=
+            (await store.entriesOfTopic(topic['id'] as int)).length;
+      }
+    }
+
+    final archiver = BackupArchiver();
+    final backupCount = await archiver.archivedCount();
+    final backupBytes = await archiver.archivedSize();
+    final dbDir = await getDatabasesPath();
+    final dbBytes = <String, int>{};
+    for (final name in <String>[
+      'home_inventory.db',
+      'work_inventory.db',
+      'knowledge.db',
+    ]) {
+      final file = File('$dbDir${Platform.pathSeparator}$name');
+      dbBytes[name] = file.existsSync() ? file.lengthSync() : 0;
+    }
+
+    return DataOverviewStats(
+      itemCount: itemCount,
+      stock: stock,
+      lent: lent,
+      trashCount: trash,
+      knowledgeEntries: unripe + halfRipe + ripe,
+      unripe: unripe,
+      halfRipe: halfRipe,
+      ripe: ripe,
+      creativeEntries: creativeEntries,
+      backupCount: backupCount,
+      backupBytes: backupBytes,
+      dbBytes: dbBytes,
+    );
+  }
+
   /// 既有链路（BackupActions / FullSystemBackupPanel / 导出套件）。
   Widget _buildDataManagementTab() {
     final hub = widget.hub;

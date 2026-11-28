@@ -15,6 +15,7 @@ import '../data/knowledge_database.dart';
 import '../domain/backup_archiver.dart';
 import '../domain/full_system_backup.dart';
 import 'backup_page.dart';
+import 'backup_size_hint.dart';
 import 'full_system_backup_panel.dart';
 
 /// V4.2.3（+36 终审边界）：数据管理签内容——**整页纵向滚动，四区模块**。
@@ -280,12 +281,13 @@ class _DataManagementViewState extends State<DataManagementView> {
     setState(() => _busy = true);
     try {
       final backup = await store.exportBackup();
-      final path =
-          await _gateway.writeBackupFile(jsonEncode(backup));
+      final backupJson = jsonEncode(backup);
+      final path = await _gateway.writeBackupFile(backupJson);
       await _gateway.shareFile(path);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('知识备份已生成：${path.split('/').last}')),
+        SnackBar(content: Text('知识备份已生成：${path.split('/').last} · '
+            '${backupSizeHint(utf8.encode(backupJson).length)}')),
       );
     } catch (e) {
       if (!mounted) return;
@@ -399,7 +401,10 @@ class _DataManagementViewState extends State<DataManagementView> {
                 Row(
                   children: <Widget>[
                     Expanded(
-                      child: OutlinedButton.icon(
+                      // V4.3.2（+39 真机打回）：PM 反馈「知识区备份按钮颜色不对」
+                      // ——与分区「导出备份」口径对齐（FilledButton.tonalIcon
+                      // 浅绿填充）；恢复按钮仍与其他区「恢复备份」同款描边。
+                      child: FilledButton.tonalIcon(
                         key: Key(widget.knowledgeStore != null
                             ? 'data_knowledge_backup'
                             : 'data_knowledge_backup_disabled'),

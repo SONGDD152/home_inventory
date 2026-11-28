@@ -33,6 +33,10 @@ class _TrashPageState extends State<TrashPage> {
   String? _error;
   bool _busy = false;
 
+  /// V4.4.0（+39 P1-3）：回收站分批渲染数（首屏 50，滚到底加 50）。
+  /// 查询/统计/导出仍走全量，这里只限制一次画多少。
+  int _visibleCount = 50;
+
   @override
   void initState() {
     super.initState();
@@ -49,6 +53,7 @@ class _TrashPageState extends State<TrashPage> {
         _rows = rows;
         _loans = loans;
         _discards = discards;
+        _visibleCount = 50;
         _error = null;
       });
     } on Exception catch (e) {
@@ -337,22 +342,32 @@ class _TrashPageState extends State<TrashPage> {
         ),
       );
     }
-    return ListView(
-      key: const Key('trash_list'),
-      children: <Widget>[
-        if (loans.isNotEmpty) ...<Widget>[
-          _sectionHeader('已删除的借出记录（${loans.length}）'),
-          for (final loan in loans) _buildLoanCard(loan),
+    return NotificationListener<ScrollNotification>(
+      onNotification: (n) {
+        if (n is ScrollUpdateNotification && n.metrics.extentAfter < 120 &&
+            _visibleCount < 100000) {
+          setState(() => _visibleCount += 50);
+        }
+        return false;
+      },
+      child: ListView(
+        key: const Key('trash_list'),
+        children: <Widget>[
+          if (loans.isNotEmpty) ...<Widget>[
+            _sectionHeader('已删除的借出记录（${loans.length}）'),
+            for (final loan in loans.take(_visibleCount)) _buildLoanCard(loan),
+          ],
+          if (discards.isNotEmpty) ...<Widget>[
+            _sectionHeader('部分废弃的物品（${discards.length}）'),
+            for (final discard in discards.take(_visibleCount))
+              _buildDiscardCard(discard),
+          ],
+          if (rows.isNotEmpty) ...<Widget>[
+            _sectionHeader('已删除的物品（${rows.length}）'),
+            for (final row in rows.take(_visibleCount)) _buildItemCard(row),
+          ],
         ],
-        if (discards.isNotEmpty) ...<Widget>[
-          _sectionHeader('部分废弃的物品（${discards.length}）'),
-          for (final discard in discards) _buildDiscardCard(discard),
-        ],
-        if (rows.isNotEmpty) ...<Widget>[
-          _sectionHeader('已删除的物品（${rows.length}）'),
-          for (final row in rows) _buildItemCard(row),
-        ],
-      ],
+      ),
     );
   }
 

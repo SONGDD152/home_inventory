@@ -380,7 +380,10 @@ class KnowledgeDatabase {
 
   /// 搜索条目：search_text（标题+一句话核心+来源）LIKE 命中，
   /// 回带 node_type 与 maturity；软删不进结果。
-  Future<List<Map<String, Object?>>> searchEntries(String query) async {
+  /// [limit] 默认 50 保持历史口径；+39 搜索页显式传 null 走**全量**
+  /// （红线：搜索/统计/导出仍走全量，UI 层才截 100 条 + 细化提示）。
+  Future<List<Map<String, Object?>>> searchEntries(String query,
+      {int? limit = 50}) async {
     final db = await open();
     final q = query.trim();
     if (q.isEmpty) return const <Map<String, Object?>>[];
@@ -394,12 +397,13 @@ class KnowledgeDatabase {
       where: 'e.is_deleted = 0 AND n.is_deleted = 0 AND e.search_text LIKE ?',
       whereArgs: <Object?>['%$q%'],
       orderBy: 'e.learned_at DESC',
-      limit: 50,
+      limit: limit,
     );
   }
 
   /// 搜节点（按学科/主题名找树节点），软删不进结果。
-  Future<List<Map<String, Object?>>> searchNodes(String query) async {
+  Future<List<Map<String, Object?>>> searchNodes(String query,
+      {int? limit = 20}) async {
     final db = await open();
     final q = query.trim();
     if (q.isEmpty) return const <Map<String, Object?>>[];
@@ -408,7 +412,7 @@ class KnowledgeDatabase {
         where: 'is_deleted = 0 AND title LIKE ? AND node_type != ?',
         whereArgs: <Object?>['%$q%', 'entry'],
         orderBy: 'id ASC',
-        limit: 20);
+        limit: limit);
   }
 
   /// 某主题下按模板取条目（创作区）。

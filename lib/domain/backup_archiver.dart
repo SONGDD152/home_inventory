@@ -81,4 +81,15 @@ class BackupArchiver {
         .where((f) => f.path.endsWith('.json'))
         .length;
   }
+
+  /// 内档目录里现存备份总字节数（+39 P2-6 数据概况页）。
+  /// 只统计备份文件（*.json），不碰业务数据；目录不存在按 0 计。
+  Future<int> archivedSize() async {
+    final dir = await _dir();
+    return dir
+        .listSync()
+        .whereType<File>()
+        .where((f) => f.path.endsWith('.json'))
+        .fold<int>(0, (sum, f) => sum + f.lengthSync());
+  }
 }

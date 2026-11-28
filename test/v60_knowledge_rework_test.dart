@@ -179,6 +179,14 @@ void main() {
     await settle(tester);
     final backupBtn = find.byKey(const Key('data_knowledge_backup'));
     expect(backupBtn, findsOneWidget);
+    // V4.3.2（+39 真机打回）：备份按钮与分区「导出备份」同款浅绿填充，
+    // 恢复按钮与其他区「恢复备份」同款描边——颜色口径必须一致。
+    expect(tester.widget(backupBtn), isA<FilledButton>(),
+        reason: '知识备份按钮必须是 FilledButton.tonalIcon（浅绿填充）');
+    final restoreBtn = find.byKey(const Key('data_knowledge_restore'));
+    expect(restoreBtn, findsOneWidget);
+    expect(tester.widget(restoreBtn), isA<OutlinedButton>(),
+        reason: '知识恢复按钮必须与其他区恢复同款 OutlinedButton（描边）');
 
     await tester.tap(backupBtn);
     await settle(tester);
@@ -449,7 +457,8 @@ class _FakeKnowledgeStore extends KnowledgeDatabase {
   }
 
   @override
-  Future<List<Map<String, Object?>>> searchEntries(String query) async =>
+  Future<List<Map<String, Object?>>> searchEntries(String query,
+          {int? limit}) async =>
       searchEntriesSync(query);
 
   @override
@@ -481,7 +490,9 @@ class _FakeKnowledgeStore extends KnowledgeDatabase {
   Future<List<Map<String, Object?>>> creativeTopics() async => const [];
 
   @override
-  Future<List<Map<String, Object?>>> searchNodes(String query) async => const [];
+  Future<List<Map<String, Object?>>> searchNodes(String query,
+          {int? limit}) async =>
+      const [];
 
   @override
   Future<Map<String, Object?>?> entryDetail(int nodeId) async => null;

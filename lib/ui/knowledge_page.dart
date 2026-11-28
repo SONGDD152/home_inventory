@@ -3,6 +3,7 @@
 import 'package:flutter/material.dart';
 
 import '../data/knowledge_database.dart';
+import 'text_length_hint.dart';
 
 /// V4.3（+37 知识库功能）：知识系统页（顶栏第四栏的主体）。
 ///
@@ -42,6 +43,11 @@ class _KnowledgePageState extends State<KnowledgePage>
   /// 搜索关键词（树视图页签）。
   String _searchQuery = '';
 
+  /// V4.4.0（+39 P1-3）：树视图每个主题下条目分批渲染数（首屏 50，
+  /// 滚到底加 50）。**查询逻辑不变**——store.childrenOf 仍全量取，
+  /// 这里只管「一次画多少」；搜索/统计/导出全不受影响。
+  int _treeVisibleCount = 50;
+
   /// 时间线缓存（今日学习摘要页签）。
   List<Map<String, Object?>>? _timeline;
 
@@ -69,6 +75,7 @@ class _KnowledgePageState extends State<KnowledgePage>
     setState(() {
       _timeline = timeline;
       _subjects = subjects;
+      _treeVisibleCount = 50;
       _loading = false;
     });
   }
@@ -215,27 +222,40 @@ class _KnowledgePageState extends State<KnowledgePage>
     if (subjects.isEmpty) {
       return _emptyHint('还没在这棵树上结果，去添加第一条。');
     }
-    return ListView.builder(
-      key: const Key('knowledge_tree_list'),
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
-      itemCount: subjects.length,
-      itemBuilder: (context, index) {
-        final subject = subjects[index];
-        return _SubjectTile(
-          store: widget.store,
-          node: subject,
-          onChanged: _reload,
-          onOpenEntry: _openEntryDetail,
-          onAddEntry: _showAddEntrySheet,
-        );
+    // V4.4.0（+39 P1-3）：滚动到底再放一批（每主题 50 → 100 → 150…）。
+    return NotificationListener<ScrollNotification>(
+      onNotification: (n) {
+        if (n is ScrollUpdateNotification && n.metrics.extentAfter < 120) {
+          if (_treeVisibleCount < 100000) {
+            setState(() => _treeVisibleCount += 50);
+          }
+        }
+        return false;
       },
+      child: ListView.builder(
+        key: const Key('knowledge_tree_list'),
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
+        itemCount: subjects.length,
+        itemBuilder: (context, index) {
+          final subject = subjects[index];
+          return _SubjectTile(
+            store: widget.store,
+            node: subject,
+            onChanged: _reload,
+            onOpenEntry: _openEntryDetail,
+            onAddEntry: _showAddEntrySheet,
+            visibleCount: _treeVisibleCount,
+          );
+        },
+      ),
     );
   }
 
   Future<List<Map<String, Object?>>> _runSearch() async {
     final q = _searchQuery.trim();
-    final entries = await widget.store.searchEntries(q);
-    final nodes = await widget.store.searchNodes(q);
+    // 红线：搜索走全量（limit: null），UI 层才截 100 条 + 细化提示。
+    final entries = await widget.store.searchEntries(q, limit: null);
+    final nodes = await widget.store.searchNodes(q, limit: null);
     return <Map<String, Object?>>[...nodes, ...entries];
   }
 
@@ -246,34 +266,52 @@ class _KnowledgePageState extends State<KnowledgePage>
         if (!snap.hasData) {
           return const Center(child: CircularProgressIndicator());
         }
-        final rows = snap.data!;
-        if (rows.isEmpty) return _emptyHint('没有命中的条目。');
-        return ListView.builder(
-          key: const Key('knowledge_search_results'),
-          padding: const EdgeInsets.all(12),
-          itemCount: rows.length,
-          itemBuilder: (context, index) {
-            final row = rows[index];
-            final isEntry = row.containsKey('core_summary');
-            final title = row['title'] as String? ?? '';
-            final type = row['node_type'] as String? ?? '';
-            final m = row['maturity'] as int?;
-            final core = row['core_summary'] as String?;
-            return ListTile(
-              key: Key('knowledge_search_row_$index'),
-              leading: Icon(isEntry ? Icons.sticky_note_2_outlined : null,
-                  size: 20),
-              title: Text(
-                isEntry ? '$title  ${_maturityLabel(m)}' : '$title（${_typeLabel(type)}）',
+        final all = snap.data!;
+        if (all.isEmpty) return _emptyHint('没有命中的条目。');
+        // V4.4.0（+39 P1-3）：搜索结果 UI 只展示前 100 条，超出给提示。
+        // 查询本身仍全量（_runSearch 传 limit: null），统计/导出不受影响。
+        final rows = all.length > 100 ? all.sublist(0, 100) : all;
+        return Column(
+          children: <Widget>[
+            Expanded(
+              child: ListView.builder(
+                key: const Key('knowledge_search_results'),
+                padding: const EdgeInsets.all(12),
+                itemCount: rows.length,
+                itemBuilder: (context, index) {
+                  final row = rows[index];
+                  final isEntry = row.containsKey('core_summary');
+                  final title = row['title'] as String? ?? '';
+                  final type = row['node_type'] as String? ?? '';
+                  final m = row['maturity'] as int?;
+                  final core = row['core_summary'] as String?;
+                  return ListTile(
+                    key: Key('knowledge_search_row_$index'),
+                    leading: Icon(isEntry ? Icons.sticky_note_2_outlined : null,
+                        size: 20),
+                    title: Text(isEntry
+                        ? '$title  ${_maturityLabel(m)}'
+                        : '$title（${_typeLabel(type)}）'),
+                    subtitle: (core ?? '').isEmpty ? null : Text(core!, maxLines: 1),
+                    onTap: () {
+                      if (isEntry) {
+                        _openEntryDetail(row['node_id'] as int);
+                      }
+                    },
+                  );
+                },
               ),
-              subtitle: (core ?? '').isEmpty ? null : Text(core!, maxLines: 1),
-              onTap: () {
-                if (isEntry) {
-                  _openEntryDetail(row['node_id'] as int);
-                }
-              },
-            );
-          },
+            ),
+            if (all.length > 100)
+              Padding(
+                padding: const EdgeInsets.all(8),
+                child: Text(
+                  '结果较多，请细化关键词',
+                  key: const Key('knowledge_search_limit_hint'),
+                  style: const TextStyle(fontSize: 12, color: Colors.orange),
+                ),
+              ),
+          ],
         );
       },
     );
@@ -514,7 +552,18 @@ class _KnowledgePageState extends State<KnowledgePage>
                           border: const OutlineInputBorder(),
                           isDense: true,
                         ),
+                        onChanged: (_) => setSheet(() {}),
                       ),
+                      if (longTextHint(metaCtrls[key]!.text) != null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Text(
+                            longTextHintText,
+                            key: Key('knowledge_meta_hint_$key'),
+                            style: const TextStyle(
+                                fontSize: 12, color: Colors.orange),
+                          ),
+                        ),
                       const SizedBox(height: 10),
                     ],
                     // 写作练习：字数自动统计（只读）。
@@ -575,7 +624,18 @@ class _KnowledgePageState extends State<KnowledgePage>
                           border: OutlineInputBorder(),
                           isDense: true,
                         ),
+                        onChanged: (_) => setSheet(() {}),
                       ),
+                      if (longTextHint(sourceCtrl.text) != null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Text(
+                            longTextHintText,
+                            key: const Key('knowledge_entry_source_hint'),
+                            style: const TextStyle(
+                                fontSize: 12, color: Colors.orange),
+                          ),
+                        ),
                       const SizedBox(height: 10),
                     ],
                     TextField(
@@ -587,7 +647,18 @@ class _KnowledgePageState extends State<KnowledgePage>
                         border: OutlineInputBorder(),
                         isDense: true,
                       ),
+                      onChanged: (_) => setSheet(() {}),
                     ),
+                    if (longTextHint(coreCtrl.text) != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Text(
+                          longTextHintText,
+                          key: const Key('knowledge_entry_core_hint'),
+                          style: const TextStyle(
+                              fontSize: 12, color: Colors.orange),
+                        ),
+                      ),
                     const SizedBox(height: 10),
                     // 成熟度三档（practice 锁死 🔴）。
                     if (template != 'practice')
@@ -908,6 +979,7 @@ class _SubjectTile extends StatelessWidget {
     required this.onChanged,
     required this.onOpenEntry,
     required this.onAddEntry,
+    required this.visibleCount,
   });
 
   final KnowledgeDatabase store;
@@ -916,8 +988,10 @@ class _SubjectTile extends StatelessWidget {
   final Future<void> Function(int) onOpenEntry;
   final Future<void> Function(int) onAddEntry;
 
-  static const Color _highlight = Color(0xFF2E7D32);
+  /// V4.4.0（+39 P1-3）：每个主题下条目分批渲染数。
+  final int visibleCount;
 
+  static const Color _highlight = Color(0xFF2E7D32);
   Future<Map<String, int>> _count() =>
       store.fruitCountOf(node['id'] as int);
 
@@ -1032,6 +1106,7 @@ class _SubjectTile extends StatelessWidget {
               onOpenEntry: onOpenEntry,
               onAddEntry: onAddEntry,
               creativeFixed: isCreative,
+              visibleCount: visibleCount,
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
@@ -1103,6 +1178,7 @@ class _TopicList extends StatelessWidget {
     required this.onOpenEntry,
     required this.onAddEntry,
     required this.creativeFixed,
+    required this.visibleCount,
   });
 
   final KnowledgeDatabase store;
@@ -1111,6 +1187,7 @@ class _TopicList extends StatelessWidget {
   final Future<void> Function(int) onOpenEntry;
   final Future<void> Function(int) onAddEntry;
   final bool creativeFixed;
+  final int visibleCount;
 
   @override
   Widget build(BuildContext context) {
@@ -1135,6 +1212,7 @@ class _TopicList extends StatelessWidget {
                 onOpenEntry: onOpenEntry,
                 onAddEntry: onAddEntry,
                 creativeFixed: creativeFixed,
+                visibleCount: visibleCount,
               ),
           ],
         );
@@ -1151,6 +1229,7 @@ class _TopicTile extends StatelessWidget {
     required this.onOpenEntry,
     required this.onAddEntry,
     required this.creativeFixed,
+    required this.visibleCount,
   });
 
   final KnowledgeDatabase store;
@@ -1159,6 +1238,9 @@ class _TopicTile extends StatelessWidget {
   final Future<void> Function(int) onOpenEntry;
   final Future<void> Function(int) onAddEntry;
   final bool creativeFixed;
+
+  /// V4.4.0（+39 P1-3）：每个主题下条目分批渲染数。
+  final int visibleCount;
 
   /// V4.3.1（+38 补丁一）：删除主题。
   ///
@@ -1291,7 +1373,7 @@ class _TopicTile extends StatelessWidget {
                 ),
               )
             else
-              for (final entry in entries)
+              for (final entry in entries.take(visibleCount))
                 ListTile(
                   key: Key('knowledge_entry_${entry['id']}'),
                   dense: true,

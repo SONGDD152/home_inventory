@@ -121,7 +121,9 @@ void main() {
       gateway: FakeBackupGateway(),
     );
 
-    final backup = tester.widget<OutlinedButton>(
+    // V4.4.0（+39）：知识备份改浅绿填充（FilledButton.tonalIcon），
+    // 未建库照样 onPressed=null 置灰；恢复仍为 OutlinedButton。
+    final backup = tester.widget<FilledButton>(
         find.byKey(const Key('data_knowledge_backup_disabled')));
     final restore = tester.widget<OutlinedButton>(
         find.byKey(const Key('data_knowledge_restore_disabled')));

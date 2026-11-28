@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../data/backup_gateway.dart';
 import '../data/daily_report_service.dart';
+import 'text_length_hint.dart';
 
 /// V4.0：日报页（查看 / 编辑 / 导出）。
 ///
@@ -174,8 +175,18 @@ class _DailyReportPageState extends State<DailyReportPage> {
                         border: OutlineInputBorder(),
                         hintText: '日报内容（可编辑）',
                       ),
+                      onChanged: (_) => setState(() {}),
                     ),
                   ),
+                  if (longTextHint(_controller.text) != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        longTextHintText,
+                        key: const Key('report_content_length_hint'),
+                        style: const TextStyle(fontSize: 12, color: Colors.orange),
+                      ),
+                    ),
                   const SizedBox(height: 12),
                   Wrap(
                     spacing: 12,

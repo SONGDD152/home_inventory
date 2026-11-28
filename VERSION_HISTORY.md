@@ -1224,3 +1224,26 @@ APK 存名 `home-inventory-v414.apk`，直链带 sharecode；二维码 516×516 
 - 线上核验：页面含 V4.3.1 与 sha、APK 直链 200（56,262,293 字节）且线上 sha 逐字一致、无 sharecode 403、v430 历史链 200；二维码 516×516 重新生成并 zxingcpp 解码校验。
 - **范围如实**：P1/P2（分页 50 条/搜索 100 上限/文本 2000 字提示/备份大小提示/数据概况页）记 +39；本仓无餐饮/衣橱表（元宝模板串行修正，按真实表清单校验）、无评论区（映射现有文本框记 +39）；备份轮转只删**内档目录**备份文件（SAF 用户自选位置 App 无权清理，留档说明）。
 - 需求链：+38 返工+借出补丁版（本版）→ +39 P1/P2 性能与数据安全二批（已排入）。
+
+### V4.4.0 性能与数据安全版留档（2026-11-29）· versionCode 38 → 39
+
+> **依据**：PM +38 真机打回「知识区的备份与恢复按钮颜色不对」（PM 经 AskUserQuestion 拍板：备份按钮与分区「导出备份」同款浅绿填充、恢复保持描边）+ PM 原 P0/P1/P2 清单（P0 已随 +38 交付；PM 经 AskUserQuestion 拍板「P1/P2 并进 +39 一起发」）。**真机打回→升号重发**（+38 已上线装机），versionName 4.4.0 为 buddy 建议（回执只定 versionCode=39）。
+
+### 实现逐条
+
+| # | 改动 | 落点 |
+|---|---|---|
+| 1 | **真机打回配色修正**：知识备份按钮从 `OutlinedButton.icon` 改 `FilledButton.tonalIcon`（与分区「导出备份」同款浅绿填充）；知识恢复保持描边（与其他区「恢复备份」同款）。v60 解锁测试加 `isA<FilledButton>`/`isA<OutlinedButton>` 样式锁、v62 源码级锁；v57 置灰测试类型断言同步 | `lib/ui/data_management_page.dart` |
+| 2 | **P1-3 分页加载**（红线：分页不改查询逻辑，搜索/统计/导出仍走全量）：知识树主题下条目 / 物品明细 / 回收站首屏 50 条、滚动到底加 50（NotificationListener + visibleCount，只影响渲染）；搜索结果 UI 限 100 条 + 「结果较多，请细化关键词」；`searchEntries/searchNodes` 加可空 limit（默认 50/20 不变，UI 显式传 null 走全量）。**Dart 坑：`limit ?? 50` 会把显式 null 兜底成 50——用 `{int? limit = 50}` 区分未传/显式 null** | `knowledge_page.dart` / `item_list_page.dart` / `trash_page.dart` / `knowledge_database.dart` |
+| 3 | **P1-4 长文本提示**：>2000 字提示「内容较长，建议拆分多条」，**不截断不拦截**（本仓无评论区→映射提醒备注/日报正文/知识条目 source+core+模板 meta 文本框） | `lib/ui/text_length_hint.dart`（新建）+ 三处 UI |
+| 4 | **P2-5 备份大小提示**：三处导出成功 SnackBar 追加「当前备份约 X MB」；>50 MB 加「备份较大，建议导出 Markdown 归档旧数据」（分区保存/分享、全系统保存/分享、知识备份） | `lib/ui/backup_size_hint.dart`（新建）+ `backup_actions.dart` / `full_system_backup_panel.dart` / `data_management_page.dart` |
+| 5 | **P2-6 数据概况页**：抽屉新增「数据概况」入口（本仓无独立设置页）；组合根 loader 汇总物品总数/在库/借出/回收站（生活+工作仓储）、知识条目总数与成熟度分布（fruitCountOf 递归）、创作表达条目数、备份内档份数与占用空间、三本数据库文件大小；页面只收 loader 回调不持仓储（概览边界铁律沿用） | `lib/ui/data_overview_page.dart`（新建）/ `home_page.dart` / `backup_archiver.dart` 加 `archivedSize()` |
+
+### 测试与发布
+
+- 新增 `test/v62_p1p2_test.dart` 9 条：备份大小文案阈值、2000 字边界、提醒备注 widget 超长输入不截断、searchEntries/searchNodes 默认 limit 与 limit:null 全量（真库灌 60/30 条）、数据概况页假 loader 统计逐行+刷新+错误态、archivedSize 只数 json、按钮配色源码锁。旧断言按 +39 口径改写**一条未删**：v51/v53 版号锁 4.4.0+39、v57 知识备份置灰按钮类型 FilledButton、v60 Fake store 搜索签名加 `{int? limit}`、v46 保持 v14。
+- **全量 744/744 全绿（735 旧 + 9 新），analyze 0 error / 0 warning（5 条既有 info）**。
+- aapt2 实测：`com.danfeng.xiaobenben` versionCode=39 versionName=4.4.0；56,278,901 字节；sha256 `a23f70aa6645ebdbd480100ba26f5885295b667dec29794cf6559e42eabbe936`；签名 c1647f33… 不变，可覆盖安装。commit 750d647。
+- **上线状态：出包完成，部署上传两次遇临时网络中断（ECONNRESET / EPIPE），线上仍为 V4.3.1（+38）、v440 直链 404。按工具规则停止自动重试，待 PM 放行后重试部署。线上核验/二维码 present 待补。**
+- **范围如实**：分页为 UI 分批渲染（查询仍全量，红线要求），未做 SQL LIMIT/OFFSET；知识库搜索底层默认 limit 50/20 保持旧口径，UI 显式全量后截 100；备份大小统计仅应用内档目录（SAF 用户自选位置 App 无权枚举）；纯本地不联网。
+- 需求链：+39 性能与数据安全版（本版，部署待重试）→ 后续未排。

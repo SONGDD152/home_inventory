@@ -1346,3 +1346,13 @@ APK 存名 `home-inventory-v414.apk`，直链带 sharecode；二维码 516×516 
 - aapt2 实测：versionCode=45 versionName=4.4.6；58,739,804 字节（56.0MB）；sha256 `a421f30161a8226f268b3a5f89abb1c29f67a415bc432f2be5afff96f4168a31`；签名 c1647f33… 不变，可覆盖安装。
 - 部署：目录维持瘦身口径（v441 APK 归档 apk_archive/、页面改文字记录，直链五版 v442~v446，277M）→ 一次部署成功；线上页面核验（V4.4.6×6/sha/直链/versionCode=45 全中）+ 线上 APK 直链下载 sha 逐字一致、字节数一致；二维码 516×516 + zxingcpp 解码校验一致；下载页版本链 →45(V4.4.6)，V4.4.5 降历史索引首位。
 - **真机签=PM，AI 不代签**：+45 待 PM 验收一条（全局 ☰ 衣寝/餐饮子签直达），并续验收 +44 八条。
+
+## V4.4.7（+46）· 界面精简返工版（2026-11-30 凌晨上线）
+
+- 需求链：+45（V4.4.6）上线后 PM 真机验收继续拍板——衣寝/餐饮**模块自己的 AppBar（☰+「衣寝/餐饮」标题那条）与模块侧栏（绿顶「衣橱/床品」两签、橙顶「四签」）整体删除**：进模块直接显示子页内容，子页切换统一走左上角 ☰ 全局侧栏子签（+45 已接线，点击直达）。按铁律升号发版。
+- versionCode=46 / versionName=4.4.7；commit 688a843（8 文件 +64/-202，净删 138 行）；六库版本全不动（home/work v14 · knowledge v16 · wardrobe/bedding/dining v1），纯 UI 精简返工。
+- 实现：BeddingHubPage/DiningHubPage 重写——删 Scaffold/AppBar/Drawer/自动 openDrawer/closeDrawer/_scaffoldKey，build 返回纯 KeyedSubtree 子页（子页自带 Scaffold 无 ancestor 问题）；tabSignal 接线保留（全局侧栏点子签仍直接切子页，ValueNotifier 同值不通知无副作用）。床品页自带「床品」AppBar（床品/位置 TabBar）属功能页签，不在删除范围。
+- 测试：v67 ⑪ 改写为无侧栏口径（Drawer(/AppBar(/openDrawer/hub 两签 isFalse + 子页分派/KeyedSubtree 保留）；v67 ⑪b、v68 ㉑ closeDrawer 改 isFalse；v68 ⑲ hub 内 tab key 改防回潮 isFalse（导航移交全局 ☰，key 由㉑锁）；版号锁四处 4.4.7+46 保行数一条未删。**全量 841/841 全绿**，analyze 0 error / 0 warning（11 条 info 与基线同性质）。
+- aapt2 实测：versionCode=46 versionName=4.4.7；58,723,420 字节（56.0MB）；sha256 `eca3158471a479553d1788b6fa9687f2f3dacdcca9fac1533cd4e52daa70f001`；签名 c1647f33… 不变，可覆盖安装。
+- 部署：v442 APK 归档 apk_archive/（直链五版 v443~v447，279M）→ 一次部署成功；线上页面核验（V4.4.7×6/sha/直链/versionCode=46 全中）+ 线上 APK 直链下载 sha 逐字一致、字节数一致；二维码 516×516 + zxingcpp 解码校验一致；版本链 →46(V4.4.7)，V4.4.6 降历史索引首位。
+- **真机签=PM，AI 不代签**：+46 待 PM 验收（衣寝/餐饮进页直达子页内容、☰ 全局侧栏子签切换正常），并续验收 +45 一条 + +44 八条。

@@ -1244,6 +1244,6 @@ APK 存名 `home-inventory-v414.apk`，直链带 sharecode；二维码 516×516 
 - 新增 `test/v62_p1p2_test.dart` 9 条：备份大小文案阈值、2000 字边界、提醒备注 widget 超长输入不截断、searchEntries/searchNodes 默认 limit 与 limit:null 全量（真库灌 60/30 条）、数据概况页假 loader 统计逐行+刷新+错误态、archivedSize 只数 json、按钮配色源码锁。旧断言按 +39 口径改写**一条未删**：v51/v53 版号锁 4.4.0+39、v57 知识备份置灰按钮类型 FilledButton、v60 Fake store 搜索签名加 `{int? limit}`、v46 保持 v14。
 - **全量 744/744 全绿（735 旧 + 9 新），analyze 0 error / 0 warning（5 条既有 info）**。
 - aapt2 实测：`com.danfeng.xiaobenben` versionCode=39 versionName=4.4.0；56,278,901 字节；sha256 `a23f70aa6645ebdbd480100ba26f5885295b667dec29794cf6559e42eabbe936`；签名 c1647f33… 不变，可覆盖安装。commit 750d647。
-- **上线状态：出包完成，部署上传两次遇临时网络中断（ECONNRESET / EPIPE），线上仍为 V4.3.1（+38）、v440 直链 404。按工具规则停止自动重试，待 PM 放行后重试部署。线上核验/二维码 present 待补。**
+- **上线核验**：首次部署两次遇临时网络中断（ECONNRESET / EPIPE，未发布、线上仍 +38），按工具规则停止自动重试并请 PM 放行；PM 拍板「现在重试部署」后一次成功。线上页面含 V4.4.0 / 4.4.0+39 / versionCode=39 / 新 sha，V4.3.1 降历史索引首位；APK 直链 200（56,278,901 字节）且线上 sha 逐字一致；无 sharecode 403；v431 历史链 200；二维码 516×516 重新生成并 zxingcpp 解码校验，线上与本地二维码 sha 逐字一致。
 - **范围如实**：分页为 UI 分批渲染（查询仍全量，红线要求），未做 SQL LIMIT/OFFSET；知识库搜索底层默认 limit 50/20 保持旧口径，UI 显式全量后截 100；备份大小统计仅应用内档目录（SAF 用户自选位置 App 无权枚举）；纯本地不联网。
-- 需求链：+39 性能与数据安全版（本版，部署待重试）→ 后续未排。
+- 需求链：+39 性能与数据安全版（本版，已上线）→ 后续未排。

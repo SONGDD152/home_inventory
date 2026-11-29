@@ -388,6 +388,24 @@ void main() {
       expect(src.contains('enabled: hasBedding'), isTrue);
     });
 
+    test('⑪b +45 返工锁：全局侧栏衣寝子签接线（真机验收 bug：全局 ☰ 对'
+        '衣寝仍渲染「建设中」占位——V3.5 老逻辑，+42 转正漏改）', () {
+      final home = codeOnly('lib/ui/home_page.dart');
+      // 全局抽屉渲染衣橱/床品子签 tile（与 hub 抽屉同文案同序）。
+      expect(home.contains('drawer_wardrobe_tab_wardrobe'), isTrue);
+      expect(home.contains('drawer_wardrobe_tab_bedding'), isTrue);
+      // 点击 → pop 全局抽屉 + 通知 hub 切子页（信号接线，漏接=点了没反应）。
+      expect(home.contains('_wardrobeTabSignal.value = 0'), isTrue);
+      expect(home.contains('_wardrobeTabSignal.value = 1'), isTrue);
+      expect(home.contains('tabSignal: _wardrobeTabSignal'), isTrue);
+      // hub 侧：接收信号切子页 + 关掉可能开着的 hub 抽屉。
+      final hub = codeOnly('lib/ui/bedding_hub_page.dart');
+      expect(hub.contains('tabSignal?.addListener(_onTabSignal)'), isTrue);
+      expect(hub.contains('closeDrawer()'), isTrue);
+      // 未注入库（单测/降级）保持「建设中」占位不动（占位收敛口径）。
+      expect(home.contains('_buildingTile(_currentModule)'), isTrue);
+    });
+
     test('⑫ UI锁：床品页（录入/编辑/四态/位置/换季/记使用）', () {
       final src = codeOnly('lib/ui/bedding_page.dart');
       expect(src.contains("Key('bedding_page')"), isTrue);
@@ -413,7 +431,7 @@ void main() {
       expect(overviewSrc.contains("'bedding_set': '床单被套'"), isTrue);
       // 版号。
       final pubspec = File('pubspec.yaml').readAsStringSync();
-      expect(pubspec, contains('version: 4.4.5+44'));
+      expect(pubspec, contains('version: 4.4.6+45'));
     });
 
     test('⑭ 红线锁：床品独立库不入域枚举/不注册 hub/不入 InventoryDomain',

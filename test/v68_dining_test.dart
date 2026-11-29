@@ -23,7 +23,6 @@ import 'package:home_inventory/domain/backup_integrity.dart';
 import 'package:home_inventory/domain/dining_catalog.dart';
 import 'package:home_inventory/domain/dining_reminder_source.dart';
 import 'package:home_inventory/domain/full_system_backup.dart';
-import 'package:home_inventory/domain/overview_reader.dart';
 import 'package:home_inventory/ui/home_module.dart';
 
 Directory _tmpDir(String tag) =>
@@ -591,7 +590,12 @@ void main() {
       final src = codeOnly('lib/ui/home_page.dart');
       // 分派：底栏「餐饮」→ DiningHubPage（store 未注入保持占位）。
       expect(src, contains('case ModuleKind.dining:'));
-      expect(src, contains('DiningHubPage(store: widget.diningStore!)'));
+      expect(
+          src.contains('DiningHubPage(') &&
+              src.contains('store: widget.diningStore!') &&
+              src.contains('tabSignal: _diningTabSignal'),
+          isTrue,
+          reason: '+45 返工：DiningHubPage 分派带全局侧栏四签信号');
       // 催办源注册（漏接 = 日报/概览缺餐饮段，V4.1.5 同款教训）。
       expect(src, contains('DiningReminderSource(widget.diningStore!)'));
       // 全系统备份与数据管理注入（接线教训：组合根漏传 = 功能静默消失）。
@@ -645,6 +649,27 @@ void main() {
       expect(src, contains('await widget.store.updateMeal('));
       // 换照片入口 key（编辑弹窗）。
       expect(src, contains('dining_meal_pick_photo'));
+    });
+
+    test('㉑ +45 返工锁：全局侧栏餐饮四签接线（真机验收 bug：全局 ☰ 对'
+        '餐饮仍渲染「建设中」占位——V3.5 老逻辑，+44 转正漏改）', () {
+      final home = codeOnly('lib/ui/home_page.dart');
+      // 全局抽屉渲染四签 tile（与 hub 抽屉同文案同序）。
+      expect(home, contains('drawer_dining_tab_today'));
+      expect(home, contains('drawer_dining_tab_recipes'));
+      expect(home, contains('drawer_dining_tab_ingredients'));
+      expect(home, contains('drawer_dining_tab_tools'));
+      // 点击 → pop 全局抽屉 + 通知 hub 切子页（信号 0..3 与枚举序对应）。
+      expect(home, contains('_diningTabSignal.value = 0'));
+      expect(home, contains('_diningTabSignal.value = 1'));
+      expect(home, contains('_diningTabSignal.value = 2'));
+      expect(home, contains('_diningTabSignal.value = 3'));
+      expect(home, contains('tabSignal: _diningTabSignal'));
+      // hub 侧：接收信号按枚举序切子页 + 关掉可能开着的 hub 抽屉。
+      final hub = codeOnly('lib/ui/dining_hub_page.dart');
+      expect(hub, contains('tabSignal?.addListener(_onTabSignal)'));
+      expect(hub, contains('_DiningTab.values[v]'));
+      expect(hub, contains('closeDrawer()'));
     });
   });
 }

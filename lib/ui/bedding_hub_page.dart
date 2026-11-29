@@ -20,12 +20,20 @@ class BeddingHubPage extends StatefulWidget {
     super.key,
     required this.wardrobeStore,
     this.beddingStore,
+    this.tabSignal,
   });
 
   final WardrobeDatabase wardrobeStore;
 
   /// 床品库（null = 床品未启用，侧栏只显示衣橱；生产组合根必注入）。
   final BeddingDatabase? beddingStore;
+
+  /// V4.4.6（+45 返工）：全局侧栏 → hub 子页切换信号（0=衣橱 1=床品）。
+  /// 真机验收 bug：左上角 ☰ 的全局抽屉对本模块仍渲染「建设中」占位
+  /// （V3.5 老逻辑，+42 转正时被 hub 抽屉自动打开掩盖）。修复后全局
+  /// 抽屉渲染衣橱/床品子签，点击 → pop 全局抽屉 → 通知本页切子页。
+  /// ValueNotifier 同值不通知（已在目标页时无副作用，恰好符合预期）。
+  final ValueNotifier<int>? tabSignal;
 
   @override
   State<BeddingHubPage> createState() => _BeddingHubPageState();
@@ -47,6 +55,24 @@ class _BeddingHubPageState extends State<BeddingHubPage> {
         _scaffoldKey.currentState?.openDrawer();
       }
     });
+    // V4.4.6（+45 返工）：全局侧栏子签信号接线（漏接 = 点了没反应，
+    // V4.1.5「接线存在」教训三现，这里源码级锁盯死）。
+    widget.tabSignal?.addListener(_onTabSignal);
+  }
+
+  @override
+  void dispose() {
+    widget.tabSignal?.removeListener(_onTabSignal);
+    super.dispose();
+  }
+
+  /// 全局侧栏点了衣橱/床品子签 → 切本页子页；若进页自动弹出的侧栏
+  /// 还开着，同步关掉（两层抽屉不叠着）。
+  void _onTabSignal() {
+    if (!mounted) return;
+    final int v = widget.tabSignal!.value;
+    setState(() => _showWardrobe = v == 0);
+    _scaffoldKey.currentState?.closeDrawer();
   }
 
   @override

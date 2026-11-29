@@ -14,9 +14,16 @@ import 'dining_pages.dart';
 /// 交互：点底栏「餐饮」进入时**自动弹出侧栏**（与衣寝 BeddingHubPage
 /// 同款模式）；关掉侧栏默认显示今日饮食；AppBar 菜单按钮可随时再开。
 class DiningHubPage extends StatefulWidget {
-  const DiningHubPage({super.key, required this.store});
+  const DiningHubPage({super.key, required this.store, this.tabSignal});
 
   final DiningDatabase store;
+
+  /// V4.4.6（+45 返工）：全局侧栏 → hub 子页切换信号
+  /// （0=今日饮食 1=菜谱 2=食材库 3=厨具管理，与 _DiningTab 枚举序
+  /// 一一对应）。真机验收 bug：全局 ☰ 抽屉对本模块仍渲染「建设中」
+  /// 占位——修复后全局抽屉渲染四签子项，点击 → pop 全局抽屉 →
+  /// 通知本页切子页；同值不通知无副作用。
+  final ValueNotifier<int>? tabSignal;
 
   @override
   State<DiningHubPage> createState() => _DiningHubPageState();
@@ -40,6 +47,22 @@ class _DiningHubPageState extends State<DiningHubPage> {
         _scaffoldKey.currentState?.openDrawer();
       }
     });
+    // V4.4.6（+45 返工）：全局侧栏四签信号接线（漏接 = 点了没反应）。
+    widget.tabSignal?.addListener(_onTabSignal);
+  }
+
+  @override
+  void dispose() {
+    widget.tabSignal?.removeListener(_onTabSignal);
+    super.dispose();
+  }
+
+  /// 全局侧栏点了四签之一 → 切本页子页；侧栏若还开着同步关掉。
+  void _onTabSignal() {
+    if (!mounted) return;
+    final int v = widget.tabSignal!.value;
+    setState(() => _tab = _DiningTab.values[v]);
+    _scaffoldKey.currentState?.closeDrawer();
   }
 
   @override

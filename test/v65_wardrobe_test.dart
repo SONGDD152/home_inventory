@@ -582,9 +582,9 @@ void main() {
       expect(overviewSrc.contains("'data_overview_wardrobe'"), isTrue);
     });
 
-    test('㉒ 版号锁：pubspec 4.4.5+44（V4.4.5 衣寝返工版）', () {
+    test('㉒ 版号锁：pubspec 4.4.6+45（V4.4.6 全局侧栏子签返工版）', () {
       final pubspec = File('pubspec.yaml').readAsStringSync();
-      expect(pubspec, contains('version: 4.4.5+44'));
+      expect(pubspec, contains('version: 4.4.6+45'));
       // image_picker 依赖留痕（PM 拍板加原生依赖）。
       expect(pubspec, contains('image_picker:'));
     });

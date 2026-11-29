@@ -129,6 +129,14 @@ class _HomePageState extends State<HomePage> {
   final TextEditingController _phraseController = TextEditingController();
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
 
+  /// V4.4.6（+45 返工）：全局侧栏 → hub 子页切换信号（衣寝 0=衣橱
+  /// 1=床品；餐饮 0..3 四签）。真机验收 bug：全局 ☰ 抽屉对衣寝/餐饮
+  /// 仍渲染「建设中」占位（V3.5 老逻辑，+42/+44 转正时被 hub 抽屉
+  /// 自动打开掩盖，PM 真机截图两条齐报）。修复后全局抽屉渲染子签
+  /// tile，点击 → pop 全局抽屉 → 通知 hub 切子页；同值不通知无副作用。
+  final ValueNotifier<int> _wardrobeTabSignal = ValueNotifier<int>(0);
+  final ValueNotifier<int> _diningTabSignal = ValueNotifier<int>(0);
+
   String? _notice;
   ItemWithLocations? _result;
   bool _busy = false;
@@ -213,6 +221,8 @@ class _HomePageState extends State<HomePage> {
   @override
   void dispose() {
     _phraseController.dispose();
+    _wardrobeTabSignal.dispose();
+    _diningTabSignal.dispose();
     super.dispose();
   }
 
@@ -2262,7 +2272,79 @@ class _HomePageState extends State<HomePage> {
               // V3.5 补丁（PM 2026-11-22）：占位项收敛——选中哪个
               // 非仓储模块，只渲染该模块自己的一条「建设中」占位项，
               // 与决策点①A「各渲染一个」口径一致。
-              if (_currentModule.kind != ModuleKind.storage)
+              // V4.4.6（+45 返工）：衣寝/餐饮已转正 + 库已注入 → 全局
+              // 抽屉渲染该模块的子签 tile（与 hub 抽屉同文案同序），
+              // 点击 pop 全局抽屉 + 通知 hub 切子页——不再渲染「建设中」
+              // 占位（真机验收 bug：+42/+44 转正漏改此处）。库未注入
+              // （单测/降级）保持占位不动。
+              if (_currentModule.kind == ModuleKind.wardrobe &&
+                  widget.wardrobeStore != null) ...<Widget>[
+                ListTile(
+                  key: const Key('drawer_wardrobe_tab_wardrobe'),
+                  leading: const Icon(Icons.checkroom),
+                  title: const Text('衣橱'),
+                  subtitle: const Text('衣服/鞋/帽子/包/配饰 · wardrobe.db'),
+                  onTap: () {
+                    Navigator.of(context).pop();
+                    _wardrobeTabSignal.value = 0;
+                  },
+                ),
+                ListTile(
+                  key: const Key('drawer_wardrobe_tab_bedding'),
+                  leading: const Icon(Icons.king_bed),
+                  title: const Text('床品'),
+                  subtitle: const Text('被子/褥子/床垫/床单被套 · bedding.db'),
+                  enabled: widget.beddingStore != null,
+                  onTap: widget.beddingStore != null
+                      ? () {
+                          Navigator.of(context).pop();
+                          _wardrobeTabSignal.value = 1;
+                        }
+                      : null,
+                ),
+              ] else if (_currentModule.kind == ModuleKind.dining &&
+                  widget.diningStore != null) ...<Widget>[
+                ListTile(
+                  key: const Key('drawer_dining_tab_today'),
+                  leading: const Icon(Icons.today),
+                  title: const Text('今日饮食'),
+                  subtitle: const Text('按库存推/想吃就推 · 随手记'),
+                  onTap: () {
+                    Navigator.of(context).pop();
+                    _diningTabSignal.value = 0;
+                  },
+                ),
+                ListTile(
+                  key: const Key('drawer_dining_tab_recipes'),
+                  leading: const Icon(Icons.menu_book),
+                  title: const Text('菜谱'),
+                  subtitle: const Text('菜名/食材/步骤/口味/厨具 · 静态数据'),
+                  onTap: () {
+                    Navigator.of(context).pop();
+                    _diningTabSignal.value = 1;
+                  },
+                ),
+                ListTile(
+                  key: const Key('drawer_dining_tab_ingredients'),
+                  leading: const Icon(Icons.egg),
+                  title: const Text('食材库'),
+                  subtitle: const Text('八品类 · 过期日期 · 临期催办'),
+                  onTap: () {
+                    Navigator.of(context).pop();
+                    _diningTabSignal.value = 2;
+                  },
+                ),
+                ListTile(
+                  key: const Key('drawer_dining_tab_tools'),
+                  leading: const Icon(Icons.soup_kitchen),
+                  title: const Text('厨具管理'),
+                  subtitle: const Text('五品类 · 五态 · 待洗/损坏/待采买催办'),
+                  onTap: () {
+                    Navigator.of(context).pop();
+                    _diningTabSignal.value = 3;
+                  },
+                ),
+              ] else if (_currentModule.kind != ModuleKind.storage)
                 _buildingTile(_currentModule),
             ],
           ],
@@ -2534,6 +2616,8 @@ class _HomePageState extends State<HomePage> {
             return BeddingHubPage(
               wardrobeStore: widget.wardrobeStore!,
               beddingStore: widget.beddingStore,
+              // V4.4.6（+45 返工）：全局侧栏子签信号（点了直接切子页）。
+              tabSignal: _wardrobeTabSignal,
             );
           }
           return BuildingPlaceholderPage(label: _currentModule.label);
@@ -2542,7 +2626,11 @@ class _HomePageState extends State<HomePage> {
           // 今日饮食/菜谱/食材库/厨具管理）；diningStore 未注入（单测/
           // 降级）保持建设中占位。
           if (widget.diningStore != null) {
-            return DiningHubPage(store: widget.diningStore!);
+            return DiningHubPage(
+              store: widget.diningStore!,
+              // V4.4.6（+45 返工）：全局侧栏四签信号（点了直接切子页）。
+              tabSignal: _diningTabSignal,
+            );
           }
           return BuildingPlaceholderPage(label: _currentModule.label);
         case ModuleKind.building:

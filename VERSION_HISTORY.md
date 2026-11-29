@@ -1247,3 +1247,28 @@ APK 存名 `home-inventory-v414.apk`，直链带 sharecode；二维码 516×516 
 - **上线核验**：首次部署两次遇临时网络中断（ECONNRESET / EPIPE，未发布、线上仍 +38），按工具规则停止自动重试并请 PM 放行；PM 拍板「现在重试部署」后一次成功。线上页面含 V4.4.0 / 4.4.0+39 / versionCode=39 / 新 sha，V4.3.1 降历史索引首位；APK 直链 200（56,278,901 字节）且线上 sha 逐字一致；无 sharecode 403；v431 历史链 200；二维码 516×516 重新生成并 zxingcpp 解码校验，线上与本地二维码 sha 逐字一致。
 - **范围如实**：分页为 UI 分批渲染（查询仍全量，红线要求），未做 SQL LIMIT/OFFSET；知识库搜索底层默认 limit 50/20 保持旧口径，UI 显式全量后截 100；备份大小统计仅应用内档目录（SAF 用户自选位置 App 无权枚举）；纯本地不联网。
 - 需求链：+39 性能与数据安全版（本版，已上线）→ 后续未排。
+
+### V4.4.1 数据入口重构 + 阅读体验增强版留档（2026-11-29）· versionCode 39 → 40
+
+> **依据**：姐姐（PM）+40 开工回执（元宝代笔，2026-11-29）。范围经 AskUserQuestion 拍板「P0+P1+P2 全做」；仓储侧栏经 AskUserQuestion 拍板「只撤备份与恢复+数据概况，语音记账/借出管理/校准数量保留」（回执字面「仅保留位置管理/物品明细」会撤掉三个独立业务工具唯一入口，故请 PM 亲拍）。versionName 4.4.1 为 buddy 建议（回执只定 versionCode=40）。
+
+### 实现逐条
+
+| # | 改动 | 落点 |
+|---|---|---|
+| 1 | **P0-1 数据管理签收页 = 数据概况**：`DataOverviewPage(embedded:true)` 整页内嵌概览第三签，只有家底数字 + 刷新按钮，不放备份按钮、不铺操作区；原 `DataManagementView` 收进统一入口页 | `lib/ui/data_overview_page.dart`（embedded 双形态，全部 key 保留）/ `home_page.dart`（_buildDataManagementTab） |
+| 2 | **P0-2 抽屉精简 2 项**：概览抽屉 = 数据概况（切签刷新）+ 数据备份/恢复（push 独立页按区操作，能力=+37/+38/+39 全部）；仓储侧栏撤这两个入口，保留语音记账/位置管理/物品明细/借出管理/校准数量；**单域形态兜底保留**（红线：不减功能） | `lib/ui/home_page.dart`（_buildDrawer / _buildBackupRestorePage） |
+| 3 | **P1-4/6 批注/评论独立表**：knowledge.db **v14→v15** 新建 `knowledge_annotations`（node_id/content/created_at/is_deleted），追加/时间倒序/编辑/软删/批量计数；**不修改 nodes/entries 原文**（测试逐字断言 core_summary 不变）；随节点子树软删；条目详情 AlertDialog→StatefulBuilder 加评论区 + 2000 字提示，树内条目带批注角标；备份六表→七表枚举，完整性校验加批注外键/空内容 | `knowledge_database.dart` / `knowledge_page.dart` / `backup_integrity.dart` |
+| 4 | **P1-5 读书报告双选项**：条目详情「读书报告」→ 精简版（核心+3~5 要点）/ 完整版（原文摘录/章节梳理/个人批注）；纯本地拼接，**无 AI 调用**（AI 仅限此入口红线不破，本仓本就无 AI 能力） | `lib/domain/knowledge_export.dart`（新建）/ `knowledge_page.dart` |
+| 5 | **P1-7 学科/标签统计**：数据概况新增按学科分布（fruitCountOf total 递归）、按标签分布（tagDistribution JOIN 三表，本仓标签无写入口→空不显示）；纯本地 | `home_page.dart`（loader）/ `data_overview_page.dart`（字段+展示）/ `knowledge_database.dart` |
+| 6 | **P2-8 Markdown 导出**：条目详情「导出 MD」→ 系统保存面板，保留标题层级/标签/详情字段，批注可选附带（确认弹窗） | `knowledge_export.dart` / `knowledge_page.dart`（gateway 组合根注入 SystemBackupGateway） |
+| 7 | **P2-9 搜索三维筛选**：模块（条目/学科/主题）+ 时间（全部/近 7 天/近 30 天）+ 标签（框架预留），纯 UI 过滤 **查询仍全量**，沿用 +39 上限 100 + 细化提示 | `knowledge_page.dart` |
+
+### 测试与发布
+
+- 新增 `test/v63_v440_features_test.dart` 11 条：批注全链/原文隔离/迁移 v14→v15（手造 v14 极简库）/备份往返含软删/完整性悬空拦截/报告双选项/要点上限/MD 批注可选/三处源码级入口锁。旧断言按 +40 口径改写**一条未删**：home_page_test 抽屉文案+入口行为 2 条、v60 fake store 补批注 5 个 override + 备份枚举第七表、v51/v53 版号锁 4.4.1+40。
+- **全量 755/755 全绿（744 旧 + 11 新），analyze 0 error / 0 warning（5 条既有 info）**。
+- aapt2 实测：`com.danfeng.xiaobenben` versionCode=40 versionName=4.4.1；56,901,549 字节；sha256 `0d1338e620b767bfeb72614fbfa892328d50855e4f8a958499c01e272a0d58a4`；签名 c1647f33… 不变，可覆盖安装。commit 974758a。
+- 线上核验：页面含 V4.4.1 / 4.4.1+40 / versionCode=40 / 新 sha，V4.4.0 降历史索引首位；APK 直链 200（56,901,549 字节）且线上 sha 逐字一致；无 sharecode 403；v440 历史链 200；二维码 516×516 新生成 + zxingcpp 解码校验，线上与本地 sha 逐字一致。
+- **兼容性**：仓储两库维持 v14，知识库升 v15（新表）；旧备份恢复无批注表→批注为空、原文一条不丢；本版备份在旧版明确提示升级不炸。
+- 需求链：+40 数据入口重构版（本版，已上线）→ 后续未排。

@@ -146,7 +146,7 @@ void main() {
       // 直改 DB 模拟「4 天前转的 care」。
       final old = DateTime.now().millisecondsSinceEpoch -
           4 * 24 * 60 * 60 * 1000;
-      final raw = await (await db.open());
+      final raw = await db.open();
       await raw.update(WardrobeDatabase.tableItems,
           <String, Object?>{'status_changed_at': old},
           where: 'id = ?', whereArgs: <Object?>[b]);
@@ -244,6 +244,8 @@ void main() {
       final s = (await db.itemById(shoes))!;
       expect(t['status'], WardrobeDatabase.statusCare);
       expect(t['last_used_at'], isNotNull);
+      expect(s['status'], WardrobeDatabase.statusCare);
+      expect(s['last_used_at'], isNotNull);
       // 展示文案按品类：衣服·待洗 / 鞋·待擦。
       expect(WardrobeCatalog.statusLabel(
           WardrobeDatabase.statusCare, 'top'), '待洗');
@@ -441,7 +443,7 @@ void main() {
     test('⑯ 导出含 wardrobe 分区；未注入 store 时空壳；恢复走衣橱库', () async {
       final dir = _tmpDir();
       final db = _newDb(dir);
-      final top = await db.addItem(name: '白衬衫', category: 'top', season: 'all');
+      await db.addItem(name: '白衬衫', category: 'top', season: 'all');
 
       // 注入 store：真数据分区。
       final svc = FullSystemBackup(repositories: const {}, wardrobeStore: db);

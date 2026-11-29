@@ -194,7 +194,7 @@ void main() {
     final agenda = File('lib/domain/todo_agenda.dart').readAsStringSync();
 
     expect(pubspec, contains('lunar:'), reason: '月历阴历依赖已引入');
-    expect(pubspec, contains('4.4.6+45'), reason: '版号 +45（V4.4.6 全局侧栏子签返工版；+44 为 V4.4.5 衣寝+餐饮版已上线）');
+    expect(pubspec, contains('4.4.7+46'), reason: '版号 +46（V4.4.7 模块顶栏/侧栏删除返工版；+45 为 V4.4.6 全局侧栏子签版已上线）');
     expect(pubspec, contains('uses-material-design: true'),
         reason: '图标字体必须打包（V4.1.5 根因修复）');
     expect(sched, contains('tristate: true'), reason: '三态勾选');

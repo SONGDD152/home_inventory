@@ -375,17 +375,19 @@ void main() {
         .where((l) => !l.trimLeft().startsWith('//'))
         .join('\n');
 
-    test('⑪ UI锁：衣寝容器（侧栏两标签+自动开侧栏+子页分派）', () {
+    test('⑪ UI锁：衣寝容器（+46 返工：模块顶栏/侧栏删除，导航统一走全局 ☰）', () {
       final src = codeOnly('lib/ui/bedding_hub_page.dart');
-      expect(src.contains('bedding_hub_drawer'), isTrue);
-      expect(src.contains('bedding_hub_tab_wardrobe'), isTrue);
-      expect(src.contains('bedding_hub_tab_bedding'), isTrue);
-      expect(src.contains('openDrawer()'), isTrue);
-      expect(src.contains('addPostFrameCallback'), isTrue);
+      // +46 PM 口径：模块 AppBar（☰+「衣寝」标题）与绿顶侧栏整体删除——
+      // 容器不含 Drawer/AppBar/自动弹出/hub 内两签。
+      expect(src.contains('Drawer('), isFalse);
+      expect(src.contains('AppBar('), isFalse);
+      expect(src.contains('openDrawer()'), isFalse);
+      expect(src.contains('bedding_hub_tab_wardrobe'), isFalse);
+      expect(src.contains('bedding_hub_tab_bedding'), isFalse);
+      // 子页分派保留（KeyedSubtree key 'bedding_hub_page' 锁测试锚点）。
+      expect(src.contains('bedding_hub_page'), isTrue);
       expect(src.contains('WardrobePage(store: widget.wardrobeStore)'), isTrue);
       expect(src.contains('BeddingPage(store: widget.beddingStore!)'), isTrue);
-      // 床品未启用 → 侧栏床品项置灰（enabled: hasBedding）。
-      expect(src.contains('enabled: hasBedding'), isTrue);
     });
 
     test('⑪b +45 返工锁：全局侧栏衣寝子签接线（真机验收 bug：全局 ☰ 对'
@@ -398,10 +400,10 @@ void main() {
       expect(home.contains('_wardrobeTabSignal.value = 0'), isTrue);
       expect(home.contains('_wardrobeTabSignal.value = 1'), isTrue);
       expect(home.contains('tabSignal: _wardrobeTabSignal'), isTrue);
-      // hub 侧：接收信号切子页 + 关掉可能开着的 hub 抽屉。
+      // hub 侧：接收信号切子页（+46：模块侧栏已删，不再 closeDrawer）。
       final hub = codeOnly('lib/ui/bedding_hub_page.dart');
       expect(hub.contains('tabSignal?.addListener(_onTabSignal)'), isTrue);
-      expect(hub.contains('closeDrawer()'), isTrue);
+      expect(hub.contains('closeDrawer()'), isFalse);
       // 未注入库（单测/降级）保持「建设中」占位不动（占位收敛口径）。
       expect(home.contains('_buildingTile(_currentModule)'), isTrue);
     });
@@ -431,7 +433,7 @@ void main() {
       expect(overviewSrc.contains("'bedding_set': '床单被套'"), isTrue);
       // 版号。
       final pubspec = File('pubspec.yaml').readAsStringSync();
-      expect(pubspec, contains('version: 4.4.6+45'));
+      expect(pubspec, contains('version: 4.4.7+46'));
     });
 
     test('⑭ 红线锁：床品独立库不入域枚举/不注册 hub/不入 InventoryDomain',

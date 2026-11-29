@@ -633,12 +633,13 @@ void main() {
     test('⑲ 今日饮食页红线：手动生成按钮存在、不自动生成', () {
       final src = codeOnly('lib/ui/dining_pages.dart');
       expect(src, contains('dining_generate_button'));
-      // 容器四签 key 齐（侧栏导航）——在 dining_hub_page.dart。
+      // +46 返工：模块侧栏已删，四签导航移交全局 ☰（key 在 home_page，
+      // 由㉑锁定）；hub 内不再有 dining_hub_tab_*（防回潮）。
       final hub = codeOnly('lib/ui/dining_hub_page.dart');
-      expect(hub, contains('dining_hub_tab_today'));
-      expect(hub, contains('dining_hub_tab_recipes'));
-      expect(hub, contains('dining_hub_tab_ingredients'));
-      expect(hub, contains('dining_hub_tab_tools'));
+      expect(hub.contains('dining_hub_tab_today'), isFalse);
+      expect(hub.contains('dining_hub_tab_recipes'), isFalse);
+      expect(hub.contains('dining_hub_tab_ingredients'), isFalse);
+      expect(hub.contains('dining_hub_tab_tools'), isFalse);
       // 今日饮食默认落位（进入容器默认 tab=today）。
       expect(hub, contains('_DiningTab.today'));
     });
@@ -665,11 +666,12 @@ void main() {
       expect(home, contains('_diningTabSignal.value = 2'));
       expect(home, contains('_diningTabSignal.value = 3'));
       expect(home, contains('tabSignal: _diningTabSignal'));
-      // hub 侧：接收信号按枚举序切子页 + 关掉可能开着的 hub 抽屉。
+      // hub 侧：接收信号按枚举序切子页（+46：模块侧栏已删，不再 closeDrawer）。
       final hub = codeOnly('lib/ui/dining_hub_page.dart');
       expect(hub, contains('tabSignal?.addListener(_onTabSignal)'));
       expect(hub, contains('_DiningTab.values[v]'));
-      expect(hub, contains('closeDrawer()'));
+      expect(hub.contains('closeDrawer()'), isFalse,
+          reason: '+46 起模块无抽屉，不应再有 closeDrawer');
     });
   });
 }

@@ -1,4 +1,5 @@
 // ignore_for_file: deprecated_member_use
+import '../data/bedding_database.dart';
 import '../data/wardrobe_database.dart';
 
 /// V4.3.1（+38 P0-2）备份导出前完整性校验。
@@ -244,7 +245,8 @@ class BackupIntegrity {
       if ((r['name'] as String? ?? '').trim().isEmpty) {
         issues.add('wardrobe_items[$i]（id=${r['id']}）名称为空');
       }
-      if (!WardrobeDatabase.categories.contains(r['category'])) {
+      // V4.4.5（+44）：白名单=五类平级+旧细类（旧数据行不改库照常过校验）。
+      if (!WardrobeDatabase.validCategoryValues.contains(r['category'])) {
         issues.add('wardrobe_items[$i] 品类异常（${r['category']}）');
       }
       if (!WardrobeDatabase.seasons.contains(r['season'])) {
@@ -285,10 +287,13 @@ class BackupIntegrity {
   /// 校验门卫：有问题直接抛 ArgumentError（文案 = PM 口径），
   /// 调用方据此「不生成备份文件」。
   /// V4.4.3（+42）：wardrobe=true 时走衣橱校验（wardrobe 分区独立表集）。
+  /// V4.4.5（+44）：bedding=true 时走床品校验（bedding 分区独立表集）。
   static void ensureValid(Map<String, Object?> backup,
-      {required bool knowledge, bool wardrobe = false}) {
+      {required bool knowledge, bool wardrobe = false, bool bedding = false}) {
     final List<String> issues;
-    if (wardrobe) {
+    if (bedding) {
+      issues = validateBeddingBackup(backup);
+    } else if (wardrobe) {
       issues = validateWardrobeBackup(backup);
     } else {
       issues = knowledge
@@ -303,5 +308,59 @@ class BackupIntegrity {
       '数据异常，暂不备份，请联系排查'
           '（共 ${issues.length} 处）：$head',
     );
+  }
+
+  /// V4.4.5（+44 衣寝返工）：床品备份校验——外键/空内容/枚举合法性。
+  /// 返回问题清单（空 = 通过）。床品两表：locations 树 + items。
+  static List<String> validateBeddingBackup(Map<String, Object?> backup) {
+    final issues = <String>[];
+    Map<String, Object?> norm(Map<Object?, Object?> r) =>
+        <String, Object?>{for (final e in r.entries) '${e.key}': e.value};
+    List<Map<String, Object?>> rows(String key) =>
+        (backup[key] as List<Object?>? ?? const [])
+            .whereType<Map<Object?, Object?>>()
+            .map(norm)
+            .toList();
+
+    final locationRows = rows(BeddingDatabase.tableLocations);
+    final itemRows = rows(BeddingDatabase.tableItems);
+    final locationIds = <int>{
+      for (final r in locationRows) r['id'] as int,
+    };
+    for (var i = 0; i < locationRows.length; i++) {
+      final r = locationRows[i];
+      if (r['id'] == null) issues.add('bedding_locations[$i] 缺 id');
+      if ((r['name'] as String? ?? '').trim().isEmpty) {
+        issues.add('bedding_locations[$i]（id=${r['id']}）名称为空');
+      }
+      final parent = r['parent_id'] as int?;
+      if (parent != null && !locationIds.contains(parent)) {
+        issues.add('bedding_locations[$i] 的 parent_id=$parent 指向不存在的位置');
+      }
+    }
+    for (var i = 0; i < itemRows.length; i++) {
+      final r = itemRows[i];
+      if ((r['name'] as String? ?? '').trim().isEmpty) {
+        issues.add('bedding_items[$i]（id=${r['id']}）名称为空');
+      }
+      if (!BeddingDatabase.categories.contains(r['category'])) {
+        issues.add('bedding_items[$i] 品类异常（${r['category']}）');
+      }
+      if (!BeddingDatabase.seasons.contains(r['season'])) {
+        issues.add('bedding_items[$i] 季节异常（${r['season']}）');
+      }
+      final status = r['status'];
+      if (status != BeddingDatabase.statusClean &&
+          status != BeddingDatabase.statusDrying &&
+          status != BeddingDatabase.statusCare &&
+          status != BeddingDatabase.statusWashed) {
+        issues.add('bedding_items[$i] 状态异常（$status）');
+      }
+      final loc = r['location_id'];
+      if (loc != null && !locationIds.contains(loc)) {
+        issues.add('bedding_items[$i] 的 location_id=$loc 指向不存在的位置');
+      }
+    }
+    return issues;
   }
 }

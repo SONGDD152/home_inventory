@@ -89,7 +89,7 @@ void main() {
 
   test('V55 模块注册表：生活三栏顺序按 PM 原话、知识域零模块', () {
     final life = modulesOf(InventoryDomain.life);
-    expect(life.map((m) => m.label), <String>['仓储', '衣橱', '餐饮']);
+    expect(life.map((m) => m.label), <String>['仓储', '衣寝', '餐饮']);
     expect(life[0].kind, ModuleKind.storage);
     // V4.4.3（+42 衣橱模块）：衣橱占位转正（PM 开工回执）。
     expect(life[1].kind, ModuleKind.wardrobe);

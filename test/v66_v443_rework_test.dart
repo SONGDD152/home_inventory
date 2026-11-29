@@ -35,43 +35,58 @@ void main() {
     databaseFactory = databaseFactoryFfi;
   });
 
-  group('V66-返工③：套装子类', () {
-    test('① suit 入品类白名单：addItem 成功 + 数据可查', () async {
+  group('V66-返工③：五类平级（+44 口径改写：帽子入列、无二级子类）', () {
+    test('① hat 入品类白名单：addItem 成功 + 数据可查（+44 五类改写）', () async {
       final dir = _tmpDir();
       final db = _newDb(dir);
+      // +44：五类平级新增「帽子」；旧细类值（top 等）仍在兼容白名单。
       final id = await db.addItem(
-          name: '灰色西装套装', category: 'suit', season: 'autumn', color: '灰色');
+          name: '渔夫帽', category: 'hat', season: 'summer', color: '米色');
       expect(id, greaterThan(0));
       final it = await db.itemById(id);
-      expect(it?['category'], 'suit');
+      expect(it?['category'], 'hat');
       expect(it?['status'], WardrobeDatabase.statusClean);
-      // 状态流转与其他衣服同口径：转待洗 → care。
+      // 状态流转与其他品类同口径：转待护 → care。
       await db.setItemStatus(id, WardrobeDatabase.statusCare);
       expect((await db.itemById(id))?['status'], WardrobeDatabase.statusCare);
+      // 旧细类值仍可录（旧数据兼容白名单；新录入 UI 只产五类值）。
+      final legacyId = await db.addItem(
+          name: '旧衬衫', category: 'top', season: 'spring');
+      expect(legacyId, greaterThan(0));
       await db.close();
       dir.deleteSync(recursive: true);
     });
 
-    test('② suit 归衣服大类：文案映射=待洗 + displayLabel=衣服·套装', () {
-      // 大类映射（状态流转/催办/概况聚合的统一地基）。
-      expect(WardrobeCatalog.groupOfCategory['suit'],
-          WardrobeCatalog.groupClothes);
-      // care 文案走衣服（待洗），不是待擦/待理/待护。
+    test('② 五类文案映射 + 旧细类归一（+44 改写）', () {
+      // 五类 care 文案（PM 口径）：衣服·待洗/鞋·待擦/帽子·待护/包·待理/配饰·待护。
+      expect(WardrobeCatalog.statusLabel(
+          WardrobeDatabase.statusCare, 'clothes'), '待洗');
+      expect(WardrobeCatalog.statusLabel(
+          WardrobeDatabase.statusCare, 'shoes'), '待擦');
+      expect(WardrobeCatalog.statusLabel(
+          WardrobeDatabase.statusCare, 'hat'), '待护');
+      expect(WardrobeCatalog.statusLabel(
+          WardrobeDatabase.statusCare, 'bag'), '待理');
+      expect(WardrobeCatalog.statusLabel(
+          WardrobeDatabase.statusCare, 'accessory'), '待护');
+      // 旧细类归一后同文案（旧数据行不改库）。
+      expect(WardrobeCatalog.normalizeCategory('suit'), 'clothes');
+      expect(WardrobeCatalog.normalizeCategory('top'), 'clothes');
       expect(WardrobeCatalog.statusLabel(
           WardrobeDatabase.statusCare, 'suit'), '待洗');
-      // PM 验收口径：录入套装 → 显示「衣服·套装」。
+      // PM +43 验收口径保留为 legacy 展示：旧套装数据仍显示「衣服·套装」。
       expect(WardrobeCatalog.displayLabel('suit'), '衣服·套装');
-      // 其余细类显示不变（鞋/包/配饰大类=细类名，拼了会重复）。
-      expect(WardrobeCatalog.displayLabel('top'), '上装');
-      expect(WardrobeCatalog.displayLabel('shoes'), '鞋');
+      // 五类直出。
+      expect(WardrobeCatalog.displayLabel('clothes'), '衣服');
+      expect(WardrobeCatalog.displayLabel('hat'), '帽子');
       expect(WardrobeCatalog.displayLabel('bag'), '包');
-      // 催办文案同口径。
+      // 催办文案同口径（帽子待护）。
       expect(WardrobeCatalog.careUrgeLabel(
-          name: '灰色西装套装', category: 'suit', waitDays: 4),
-          '灰色西装套装 · 待洗 · 第4天');
+          name: '渔夫帽', category: 'hat', waitDays: 4),
+          '渔夫帽 · 待护 · 第4天');
     });
 
-    test('③ 推荐：套装作为一件衣服参与筛选（单件主体，与连衣裙同槽）', () {
+    test('③ 推荐：五类筛选组合，衣服单件主体（+44 口径改写）', () {
       Map<String, Object?> it(int id, String cat, {int? lastUsed}) =>
           <String, Object?>{
             'id': id,
@@ -84,46 +99,50 @@ void main() {
             'created_at': id,
             'photo_path': null,
           };
-      // 只有套装也能凑出一套（单件主体），配鞋/包轮换。
+      // 衣服主体 + 鞋/帽/包/配饰槽位（有则配，轮换）。
       final sets = WardrobeRecommender.recommend(<Map<String, Object?>>[
-        it(1, 'suit'), it(2, 'shoes'), it(3, 'bag'),
+        it(1, 'clothes'), it(2, 'shoes'), it(3, 'hat'), it(4, 'bag'),
       ]);
       expect(sets.length, 1);
       expect(sets.single.first['id'], 1);
-      expect(sets.single.first['category'], 'suit');
-      // 连衣裙与套装并存：两路单件主体都能出套（久未穿排前）。
+      // 套内有鞋有帽（槽位齐配）。
+      expect(sets.single.any((p) => p['category'] == 'shoes'), isTrue);
+      expect(sets.single.any((p) => p['category'] == 'hat'), isTrue);
+      // 旧细类归一后同主体口径：top/dress 都算衣服。
       final two = WardrobeRecommender.recommend(<Map<String, Object?>>[
-        it(1, 'dress', lastUsed: 100), it(2, 'suit'), it(3, 'shoes'),
+        it(1, 'top', lastUsed: 100), it(2, 'dress'), it(3, 'shoes'),
       ], maxSets: 3);
       expect(two.length, 2);
-      // suit 无 last_used（从未穿过）排最前——确定性可测。
-      expect(two[0].first['category'], 'suit');
-      expect(two[1].first['category'], 'dress');
-      // 纯套装+上装：主体对走套型 A（套装不当主体消耗）。
-      final mixed = WardrobeRecommender.recommend(<Map<String, Object?>>[
-        it(1, 'top'), it(2, 'bottom'), it(3, 'suit'),
-      ]);
-      expect(mixed.length, 2);
-      expect(mixed[0].any((i) => i['category'] == 'top'), isTrue);
-      expect(mixed[1].first['category'], 'suit');
+      // dress 无 last_used（从未穿过）排最前——确定性可测。
+      expect(two[0].first['category'], 'dress');
+      // 没有衣服主体件 → 绝不硬凑。
+      expect(WardrobeRecommender.recommend(
+          <Map<String, Object?>>[it(9, 'shoes'), it(10, 'hat')]), isEmpty);
     });
 
-    test('④ 概况聚合口径：suit 并入衣服总数（groupOfCategory 聚合验证）', () {
-      // 概况页 wardrobeByCategory 按 groupOfCategory 聚合（home_page 同款）：
-      // suit 计入衣服，四类分布键不变。
+    test('④ 概况聚合口径：五类平级直出（旧细类归一并入衣服，+44 改写）', () {
+      // 概况页 wardrobeByCategory 按 normalizeCategory 聚合（home_page 同款）：
+      // 旧细类并入衣服，五类分布键不变（PM 口径：五类分布含帽子）。
       const byCategory = <String, int>{
-        'top': 2, 'suit': 1, 'shoes': 3, 'bag': 1, 'accessory': 4,
+        'clothes': 2, 'hat': 1, 'shoes': 3, 'bag': 1, 'accessory': 4,
       };
-      final byGroup = <String, int>{};
+      final byMain = <String, int>{};
       byCategory.forEach((cat, n) {
-        final g = WardrobeCatalog.groupOfCategory[cat];
-        if (g != null) byGroup[g] = (byGroup[g] ?? 0) + n;
+        final c = WardrobeCatalog.normalizeCategory(cat);
+        byMain[c] = (byMain[c] ?? 0) + n;
       });
-      expect(byGroup[WardrobeCatalog.groupClothes], 3); // 2 上装 + 1 套装。
-      expect(byGroup.keys.length, 4); // 衣服/鞋/包/配饰四类不变。
-      expect(byGroup[WardrobeCatalog.groupShoes], 3);
-      expect(byGroup[WardrobeCatalog.groupBag], 1);
-      expect(byGroup[WardrobeCatalog.groupAccessory], 4);
+      expect(byMain[WardrobeCatalog.catClothes], 2);
+      expect(byMain[WardrobeCatalog.catHat], 1); // 帽子独立一类。
+      expect(byMain.keys.length, 5); // 五类平级。
+      // 旧细类也归一进衣服（top→clothes）。
+      const legacy = <String, int>{'top': 2, 'suit': 1, 'shoes': 3};
+      final legacyMain = <String, int>{};
+      legacy.forEach((cat, n) {
+        final c = WardrobeCatalog.normalizeCategory(cat);
+        legacyMain[c] = (legacyMain[c] ?? 0) + n;
+      });
+      expect(legacyMain[WardrobeCatalog.catClothes], 3);
+      expect(legacyMain.keys.length, 2);
     });
   });
 
@@ -239,12 +258,17 @@ void main() {
         ...rows2,
       ];
       final sets = WardrobeRecommender.recommend(candidates);
-      expect(sets.length, 1);
+      // +44 口径：两件都归一为衣服 → 各出 1 套主体（共 2 套）。
+      expect(sets.length, 2);
       // 套内每件都带 photo_path 字段（有值或 null）——渲染接口成立。
-      for (final p in sets.single) {
-        expect(p.keys, contains('photo_path'));
+      for (final s in sets) {
+        for (final p in s) {
+          expect(p.keys, contains('photo_path'));
+        }
       }
-      expect(sets.single.any((p) => p['photo_path'] == 'w_456.jpg'), isTrue);
+      // 有照片的候选（outer→衣服主体）进套且照片字段带出。
+      expect(sets.any((s) => s.any((p) => p['photo_path'] == 'w_456.jpg')),
+          isTrue);
       expect(noPhoto, greaterThan(0));
       await db.close();
       dir.deleteSync(recursive: true);
@@ -322,26 +346,27 @@ void main() {
       expect(src.contains('Icons.checkroom'), isTrue);
     });
 
-    test('⑬ UI锁③：录入两级品类（先大类后子类）+ 衣服子类含套装', () {
+    test('⑬ UI锁③：录入五类平级直选（+44 改写：帽子入列、无二级子类）', () {
       final src = codeOnly('lib/ui/wardrobe_page.dart');
-      // 大类 chips 先选（衣服/鞋/包/配饰）。
-      expect(src.contains("Key('wardrobe_group_chips')"), isTrue);
-      expect(src.contains('WardrobeCatalog.groupLabels[g] ?? g'), isTrue);
-      // 切大类时子类不合法自动落第一个子类。
-      expect(src.contains('if (!subs.contains(category))'), isTrue);
-      // 衣服大类细类集合含 suit（筛选与表单同源）。
-      expect(src.contains("'top', 'bottom', 'outer', 'dress', 'suit'"), isTrue);
+      // +44：两级大类 chips 已删（PM 口径「无二级子类」）。
+      expect(src.contains("Key('wardrobe_group_chips')"), isFalse);
+      expect(src.contains('_categoriesOfGroup'), isFalse);
+      // 五类平级直选（wardrobe_category_chips 遍历 mainCategories）。
+      expect(src.contains("Key('wardrobe_category_chips')"), isTrue);
+      expect(src.contains('WardrobeCatalog.mainCategories'), isTrue);
+      // 筛选同口径五类直选。
+      expect(src.contains('_normCat'), isTrue);
       // 数据层白名单与映射层锁。
       final dbSrc = codeOnly('lib/data/wardrobe_database.dart');
-      expect(dbSrc.contains("'top', 'bottom', 'outer', 'dress', 'suit', "
-          "'shoes', 'bag', 'accessory',"), isTrue);
+      expect(dbSrc.contains("'clothes', 'shoes', 'hat', 'bag', 'accessory',"),
+          isTrue);
+      expect(dbSrc.contains('validCategoryValues'), isTrue);
       final catSrc = codeOnly('lib/domain/wardrobe_catalog.dart');
-      expect(catSrc.contains("'suit': groupClothes"), isTrue);
-      expect(catSrc.contains("'suit': '套装'"), isTrue);
-      expect(catSrc.contains('displayLabel'), isTrue);
-      // 推荐器套装并入单件主体。
-      expect(catSrc.contains('singleBodies'), isTrue);
-      expect(catSrc.contains('...dresses, ...suits'), isTrue);
+      expect(catSrc.contains("catHat = 'hat'"), isTrue);
+      expect(catSrc.contains('normalizeCategory'), isTrue);
+      expect(catSrc.contains("catHat: '帽子'"), isTrue);
+      // 推荐器：衣服单件主体 + 配件槽位。
+      expect(catSrc.contains('== WardrobeCatalog.catClothes'), isTrue);
     });
 
     test('⑭ 旧交互不丢：长按删物品/长按删搭配/改状态菜单保留', () {

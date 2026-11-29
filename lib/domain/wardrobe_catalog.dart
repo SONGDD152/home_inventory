@@ -1,64 +1,71 @@
 import '../data/wardrobe_database.dart';
 
-/// V4.4.3（+42 衣橱）：品类/季节/场合/状态的**展示文案映射**。
+/// V4.4.5（+44 衣寝返工）：品类/季节/场合/状态的**展示文案映射**。
 ///
-/// 红线口径：「状态文案按品类区分，**底层统一存**、展示时按品类显示
-/// 对应文案」——DB 只存 clean/care/washed 三态，`care` 的文案由
-/// 大类推导：衣服→待洗 / 鞋→待擦 / 包→待理 / 配饰→待护。
-/// 纯函数、无 IO，单测直测。
+/// **+44 口径（PM 四条合并回执第三条）**：品类**五类平级**——
+/// 衣服 / 鞋 / 帽子 / 包 / 配饰，**无二级子类**（推翻 +43 的两级录入与
+/// 「套装」细类口径）。旧版录入的细类值（上装/下装/外套/连衣裙/套装）
+/// 通过 [WardrobeCatalog.normalizeCategory] **归一**为五类值参与
+/// 状态文案/推荐/统计聚合——**旧数据行不改库**（category 列仍是 TEXT，
+/// wardrobe.db 维持 v1 无迁移），展示与新数据一致。
+///
+/// 状态文案按五类映射（PM 口径）：衣服·待洗 / 鞋·待擦 / 帽子·待护 /
+/// 包·待理 / 配饰·待护。纯函数、无 IO，单测直测。
 class WardrobeCatalog {
   WardrobeCatalog._();
 
-  // ---------- 大类（回执四类：衣服/鞋/包/配饰） ----------
+  // ---------- 五类平级（+44 口径） ----------
 
-  static const String groupClothes = 'clothes';
-  static const String groupShoes = 'shoes';
-  static const String groupBag = 'bag';
-  static const String groupAccessory = 'accessory';
+  static const String catClothes = 'clothes';
+  static const String catShoes = 'shoes';
+  static const String catHat = 'hat';
+  static const String catBag = 'bag';
+  static const String catAccessory = 'accessory';
 
-  /// 品类细类 → 大类（推荐组合与文案映射都用它）。
-  /// +43 返工：'suit'（套装）归衣服大类——状态流转/催办/搭配/推荐
-  /// 与上装/下装同口径（PM 回执第三条）。
-  static const Map<String, String> groupOfCategory = <String, String>{
-    'top': groupClothes,
-    'bottom': groupClothes,
-    'outer': groupClothes,
-    'dress': groupClothes,
-    'suit': groupClothes,
-    'shoes': groupShoes,
-    'bag': groupBag,
-    'accessory': groupAccessory,
+  /// 五类（录入/筛选/统计的**唯一口径**，平级无子类）。
+  static const List<String> mainCategories = <String>[
+    catClothes, catShoes, catHat, catBag, catAccessory,
+  ];
+
+  /// 旧版（+42/+43）细类 → 五类归一映射。旧数据行不改库：
+  /// 展示/状态/推荐/统计前先 normalize，行为与新数据完全一致。
+  static const Map<String, String> _legacyToMain = <String, String>{
+    'top': catClothes,
+    'bottom': catClothes,
+    'outer': catClothes,
+    'dress': catClothes,
+    'suit': catClothes,
   };
 
-  /// 品类细类 → 展示名。
-  static const Map<String, String> categoryLabels = <String, String>{
+  /// 旧细类展示名（详情/编辑回填时给用户看原名，便于认件）。
+  static const Map<String, String> _legacyLabels = <String, String>{
     'top': '上装',
     'bottom': '下装',
     'outer': '外套',
     'dress': '连衣裙',
     'suit': '套装',
-    'shoes': '鞋',
-    'bag': '包',
-    'accessory': '配饰',
   };
 
-  /// 物品品类展示名（+43 返工）：套装显示「衣服·套装」（PM 验收口径
-  /// 「录入套装 → 显示衣服·套装」）；其余细类维持原名——鞋/包/配饰
-  /// 大类与细类同名，拼了会重复（鞋·鞋）。
+  /// 品类归一：旧细类 → 五类；五类值原样返回；未知值原样返回（不抛）。
+  static String normalizeCategory(String category) =>
+      _legacyToMain[category] ?? category;
+
+  /// 五类 → 展示名。
+  static const Map<String, String> categoryLabels = <String, String>{
+    catClothes: '衣服',
+    catShoes: '鞋',
+    catHat: '帽子',
+    catBag: '包',
+    catAccessory: '配饰',
+  };
+
+  /// 物品品类展示名：五类直出；旧细类显示「衣服·原名」（如「衣服·套装」，
+  /// 帮用户认件且不违反五类口径——编辑保存后自动归一为新值）。
   static String displayLabel(String category) {
-    if (category == 'suit') {
-      return '${groupLabels[groupClothes]}·${categoryLabels['suit']}';
-    }
+    final legacy = _legacyLabels[category];
+    if (legacy != null) return '${categoryLabels[catClothes]}·$legacy';
     return categoryLabels[category] ?? category;
   }
-
-  /// 大类 → 展示名（回执四类）。
-  static const Map<String, String> groupLabels = <String, String>{
-    groupClothes: '衣服',
-    groupShoes: '鞋',
-    groupBag: '包',
-    groupAccessory: '配饰',
-  };
 
   // ---------- 季节 / 场合 ----------
 
@@ -78,23 +85,24 @@ class WardrobeCatalog {
     'home': '居家',
   };
 
-  // ---------- 状态文案（按品类映射） ----------
+  // ---------- 状态文案（按五类映射，+44 口径） ----------
 
-  /// care 状态文案：衣服·待洗 / 鞋·待擦 / 包·待理 / 配饰·待护。
-  static const Map<String, String> careLabelOfGroup = <String, String>{
-    groupClothes: '待洗',
-    groupShoes: '待擦',
-    groupBag: '待理',
-    groupAccessory: '待护',
+  /// care 状态文案：衣服·待洗 / 鞋·待擦 / 帽子·待护 / 包·待理 / 配饰·待护。
+  static const Map<String, String> careLabelOfCategory = <String, String>{
+    catClothes: '待洗',
+    catShoes: '待擦',
+    catHat: '待护',
+    catBag: '待理',
+    catAccessory: '待护',
   };
 
-  /// 物品当前状态的展示文案（category 为细类）。
+  /// 物品当前状态的展示文案（category 五类值；旧值先归一）。
   static String statusLabel(String status, String category) {
     switch (status) {
       case WardrobeDatabase.statusClean:
         return '干净';
       case WardrobeDatabase.statusCare:
-        return careLabelOfGroup[groupOfCategory[category]] ?? '待处理';
+        return careLabelOfCategory[normalizeCategory(category)] ?? '待处理';
       case WardrobeDatabase.statusWashed:
         return '已洗未收';
       default:
@@ -102,13 +110,14 @@ class WardrobeCatalog {
     }
   }
 
-  /// 催办条目文案（回执格式：「白衬衫 · 待洗 · 第4天」）。
+  /// 催办条目文案（PM 口径格式：「白衬衫 · 待洗 · 第4天」）。
   static String careUrgeLabel({
     required String name,
     required String category,
     required int waitDays,
   }) {
-    final care = careLabelOfGroup[groupOfCategory[category]] ?? '待处理';
+    final care =
+        careLabelOfCategory[normalizeCategory(category)] ?? '待处理';
     return '$name · $care · 第$waitDays天';
   }
 
@@ -130,17 +139,17 @@ class WardrobeCatalog {
   }
 }
 
-/// V4.4.3（+42 衣橱）：智能推荐穿搭组合器（**纯函数，无 IO、无联网**）。
+/// V4.4.5（+44 衣寝返工）：智能推荐穿搭组合器（**纯函数，无 IO、无联网**）。
 ///
-/// 回执口径：
-/// 1. 手动输入天气（温度+晴雨）+ 选场合；
-/// 2. 筛季节 → 筛场合 → 筛干净 → 组合 上装+下装+外套+鞋+包+配饰；
-/// 3. 推 2~3 套；「今天穿这套」由调用方落库（逐件 care + last_used_at）。
+/// **+44 口径（PM 四条合并回执第三条）**：按**五类**筛选干净件后组合——
+/// 主体 = 衣服（单件），配件槽位 = 鞋 / 帽子 / 包 / 配饰（有则配，轮换）。
+/// （旧「上装+下装主体对」随二级子类口径一并取消；旧细类数据先归一
+/// 再进组合，衣服类单件即主体。）
 ///
-/// 天气的使用口径（保守、可解释）：**温度只影响季节挑选建议**——
-/// 输入温度映射建议季节（≥26 夏 / ≥16 春秋 / <16 冬，20~25 提示春秋，
-/// 由 UI 结合晴雨给默认季节，用户可改）；组合器本身只认显式 season 入参，
-/// **不做天气推断魔法**（红线：不自动生成、可解释）。
+/// 天气的使用口径不变（保守、可解释）：**温度只影响季节挑选建议**——
+/// 输入温度映射建议季节（≥26 夏 / ≥16 春秋 / <16 冬），由 UI 结合晴雨
+/// 给默认季节，用户可改；组合器本身只认显式 season 入参，**不做天气
+/// 推断魔法**（红线：不自动生成、可解释）。
 class WardrobeRecommender {
   WardrobeRecommender._();
 
@@ -153,86 +162,46 @@ class WardrobeRecommender {
 
   /// 从候选物品里组合出最多 [maxSets]（默认 3，保底目标 2）套搭配。
   ///
-  /// * [items] 必须已筛干净（status=clean）；季节/场合筛选也由调用方先做
-  ///   （组合器不再过滤——**测试可直接喂数据验证组合逻辑**）。
-  /// * 组合规则：主体（上装+下装，或连衣裙单件）＋ 外套（有则配）＋
-  ///   鞋（有则配）＋ 包（有则配）＋ 配饰（最多 1 件点缀）。
-  /// * 排序确定性：各槽位按 `last_used_at` 升序（久未穿的排前），
-  ///   从未穿过按 created_at 升序——无随机、可复现、可测。
-  /// * 不足一套（缺主体件）返回空列表——**绝不硬凑**（不拿待洗件充数）。
+  /// * [items] 必须已筛干净（status=clean）；季节/场合筛选也由调用方先做。
+  /// * **+44 组合规则**：每套 = 衣服主体 1 件 ＋ 鞋（有则配）＋
+  ///   帽子（有则配）＋ 包（有则配）＋ 配饰（最多 1 件点缀）。
+  ///   旧细类值先 [WardrobeCatalog.normalizeCategory] 归一再分槽。
+  /// * 排序确定性：衣服按 `last_used_at` 升序（久未穿的排前），
+  ///   从未穿过按 created_at 升序；配件按已出套数取模轮换——
+  ///   无随机、可复现、可测。
+  /// * 没有衣服主体件 → 返回空列表——**绝不硬凑**（不拿待洗件充数）。
   static List<List<Map<String, Object?>>> recommend(
     List<Map<String, Object?>> items, {
     int maxSets = 3,
   }) {
-    List<Map<String, Object?>> of(String cat) {
-      final list = items.where((i) => i['category'] == cat).toList()
-        ..sort(_byLeastWorn);
-      return list;
-    }
+    String cat(Map<String, Object?> i) =>
+        WardrobeCatalog.normalizeCategory(i['category'] as String? ?? '');
 
-    final tops = of('top');
-    final bottoms = of('bottom');
-    final dresses = of('dress');
-    // +43 返工：套装作为**一件衣服**参与推荐（单件主体，与连衣裙同款
-    // 处理）——两路候选合并后按「久未穿排前」统一排序，确定性可测。
-    final suits = of('suit');
-    final outers = of('outer');
-    final shoes = of('shoes');
-    final bags = of('bag');
-    final accessories = of('accessory');
-    final singleBodies = <Map<String, Object?>>[...dresses, ...suits]
-      ..sort(_byLeastWorn);
+    final clothes = items.where((i) => cat(i) == WardrobeCatalog.catClothes)
+        .toList()..sort(_byLeastWorn);
+    final shoes = items.where((i) => cat(i) == WardrobeCatalog.catShoes)
+        .toList();
+    final hats = items.where((i) => cat(i) == WardrobeCatalog.catHat)
+        .toList();
+    final bags = items.where((i) => cat(i) == WardrobeCatalog.catBag)
+        .toList();
+    final accessories = items
+        .where((i) => cat(i) == WardrobeCatalog.catAccessory)
+        .toList();
 
     final sets = <List<Map<String, Object?>>>[];
-
-    // 套型 A：上装 + 下装 (+ 外套/鞋/包/配饰)。
-    for (var t = 0, b = 0;
-        sets.length < maxSets && (t < tops.length || b < bottoms.length);
-        ) {
-      // 指针推进：每出一套，消耗一件上装或下装（缺哪样补哪样）。
-      final top = t < tops.length ? tops[t] : null;
-      final bottom = b < bottoms.length ? bottoms[b] : null;
-      if (top == null && bottom == null) break;
-      final set = <Map<String, Object?>>[];
-      if (top != null) {
-        set.add(top);
-        t++;
+    for (var c = 0; sets.length < maxSets && c < clothes.length; c++) {
+      final set = <Map<String, Object?>>[clothes[c]];
+      final n = sets.length;
+      if (shoes.isNotEmpty) set.add(shoes[n % shoes.length]);
+      if (hats.isNotEmpty) set.add(hats[n % hats.length]);
+      if (bags.isNotEmpty) set.add(bags[n % bags.length]);
+      if (accessories.isNotEmpty) {
+        set.add(accessories[n % accessories.length]);
       }
-      if (bottom != null) {
-        set.add(bottom);
-        b++;
-      }
-      _fillAccessories(set, outers, shoes, bags, accessories, sets);
       sets.add(set);
     }
-
-    // 套型 B：单件主体（连衣裙/套装，+43：套装并入）——上/下装不够
-    // 凑套时补足 2 套。
-    for (var d = 0; sets.length < maxSets && d < singleBodies.length; d++) {
-      final set = <Map<String, Object?>>[singleBodies[d]];
-      _fillAccessories(set, outers, shoes, bags, accessories, sets);
-      sets.add(set);
-    }
-
     return sets;
-  }
-
-  /// 给一套补齐 外套(可选)+鞋(可选)+包(可选)+配饰(可选)，各槽位轮换消耗，
-  /// 与已有套不重复（同槽位顺序取下一件）。
-  static void _fillAccessories(
-    List<Map<String, Object?>> set,
-    List<Map<String, Object?>> outers,
-    List<Map<String, Object?>> shoes,
-    List<Map<String, Object?>> bags,
-    List<Map<String, Object?>> accessories,
-    List<List<Map<String, Object?>>> existingSets,
-  ) {
-    // 槽位偏移 = 已出套数（轮换，让每套配件不同）。
-    final n = existingSets.length;
-    if (outers.isNotEmpty) set.add(outers[n % outers.length]);
-    if (shoes.isNotEmpty) set.add(shoes[n % shoes.length]);
-    if (bags.isNotEmpty) set.add(bags[n % bags.length]);
-    if (accessories.isNotEmpty) set.add(accessories[n % accessories.length]);
   }
 
   /// 久未穿的排前：last_used_at 升序；null（从未穿过）按 created_at 升序。

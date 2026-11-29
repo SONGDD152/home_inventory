@@ -406,7 +406,7 @@ void main() {
       final modules = modulesOf(InventoryDomain.life);
       expect(modules, hasLength(3));
       expect(modules.map((m) => m.label).toList(),
-          <String>['仓储', '衣橱', '餐饮']);
+          <String>['仓储', '衣寝', '餐饮']);
       expect(modules.any((m) => m.label == '日程'), isFalse);
       expect(modules.any((m) => m.label == '知识库'), isFalse,
           reason: 'V4.2.0 知识库提平顶栏第四域，不占底栏');

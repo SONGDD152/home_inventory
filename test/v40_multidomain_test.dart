@@ -468,7 +468,7 @@ void main() {
     );
     expect(nav.items.length, 3);
     expect(nav.items[0].label, '仓储');
-    expect(nav.items[1].label, '衣橱');
+    expect(nav.items[1].label, '衣寝');
     expect(nav.items[2].label, '餐饮');
 
     // 切到工作区：底栏按需长出（本轮只有工作仓储）。

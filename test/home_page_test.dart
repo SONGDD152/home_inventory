@@ -1509,8 +1509,8 @@ void main() {
     // 「知识库」撤下底栏——提平为顶栏第四栏「知识」独立域。
     expect(find.text('知识库'), findsNothing,
         reason: '知识库提平为顶栏知识域，不占底栏');
-    // 底栏三栏按 PM 原话顺序：仓储 / 衣橱 / 餐饮。
-    expect(find.text('衣橱'), findsOneWidget);
+    // 底栏三栏按 PM 原话顺序：仓储 / 衣寝 / 餐饮（+44 衣橱改名衣寝）。
+    expect(find.text('衣寝'), findsOneWidget);
     expect(find.text('餐饮'), findsOneWidget);
   });
 
@@ -1534,12 +1534,12 @@ void main() {
         reason: '仓储模块不渲染占位项');
   });
 
-  testWidgets('V4.2.0：切至衣橱 → 抽屉自动弹出并显示建设中占位'
-      '（沿用 V3.5.1 决策点①A；知识库已提平顶栏第四域，被测对象由知识库换成同为占位模块的衣橱）',
+  testWidgets('V4.2.0：切至衣寝 → 抽屉自动弹出并显示建设中占位'
+      '（沿用 V3.5.1 决策点①A；+44 衣橱改名衣寝，未注入库时保持占位）',
       (tester) async {
     await pumpApp(tester);
 
-    await tester.tap(find.text('衣橱'));
+    await tester.tap(find.text('衣寝'));
     await tester.pumpAndSettle();
 
     final nav = tester.widget<BottomNavigationBar>(
@@ -1554,7 +1554,7 @@ void main() {
     expect(find.byKey(const Key('home_drawer')), findsOneWidget,
         reason: '点底栏一级按钮后抽屉自动展开');
 
-    expect(find.text('衣橱模块'), findsOneWidget);
+    expect(find.text('衣寝模块'), findsOneWidget);
     // V3.5 补丁（占位项收敛）：只渲染当前模块自己的一条占位项。
     expect(find.byKey(const Key('drawer_building_wardrobe')), findsOneWidget);
     expect(find.byKey(const Key('drawer_building_dining')), findsNothing,
@@ -1578,7 +1578,7 @@ void main() {
 
     final cases = <String, String>{
       '餐饮': 'dining',
-      '衣橱': 'wardrobe',
+      '衣寝': 'wardrobe',
     };
     for (final entry in cases.entries) {
       await tester.tap(find.text(entry.key));
@@ -1613,7 +1613,7 @@ void main() {
   testWidgets('V3.5：切回仓储 → 抽屉恢复真实四项', (tester) async {
     await pumpApp(tester);
 
-    await tester.tap(find.text('衣橱'));
+    await tester.tap(find.text('衣寝'));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('home_drawer')), findsOneWidget,
         reason: '切占位模块抽屉自动弹出');

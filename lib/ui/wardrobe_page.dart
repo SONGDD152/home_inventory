@@ -33,7 +33,7 @@ class _WardrobePageState extends State<WardrobePage> {
   List<Map<String, Object?>> _locations = const <Map<String, Object?>>[];
   List<Map<String, Object?>> _outfits = const <Map<String, Object?>>[];
 
-  // 物品签筛选（内存过滤；品类按**大类**筛：衣服=四细类 anyOf）。
+  // 物品签筛选（内存过滤；+44 品类五类平级直选，旧细类值先归一再比对）。
   String _filterGroup = 'all';
   String _filterSeason = 'all_seasons';
   String _filterOccasion = 'all_occasions';
@@ -117,28 +117,16 @@ class _WardrobePageState extends State<WardrobePage> {
 
   // ---------- 物品签 ----------
 
-  /// 大类 → 细类集合（衣服 = 上装/下装/外套/连衣裙/套装（+43））。
-  List<String> _categoriesOfGroup(String group) {
-    switch (group) {
-      case WardrobeCatalog.groupClothes:
-        return const <String>['top', 'bottom', 'outer', 'dress', 'suit'];
-      case WardrobeCatalog.groupShoes:
-        return const <String>['shoes'];
-      case WardrobeCatalog.groupBag:
-        return const <String>['bag'];
-      case WardrobeCatalog.groupAccessory:
-        return const <String>['accessory'];
-      default:
-        return WardrobeDatabase.categories;
-    }
-  }
+  /// +44 品类归一（旧细类 → 五类；五类原样）。
+  String _normCat(Object? category) =>
+      WardrobeCatalog.normalizeCategory(category as String? ?? '');
 
   List<Map<String, Object?>> get _filteredItems {
     final cats = _filterGroup == 'all'
-        ? WardrobeDatabase.categories
-        : _categoriesOfGroup(_filterGroup);
+        ? WardrobeCatalog.mainCategories
+        : <String>[_filterGroup];
     return _items.where((it) {
-      if (!cats.contains(it['category'])) return false;
+      if (!cats.contains(_normCat(it['category']))) return false;
       final season = it['season'] as String;
       if (_filterSeason != 'all_seasons' &&
           season != _filterSeason &&
@@ -277,10 +265,9 @@ class _WardrobePageState extends State<WardrobePage> {
             spacing: 6,
             children: <Widget>[
               chip('all', '全部'),
-              chip(WardrobeCatalog.groupClothes, '衣服'),
-              chip(WardrobeCatalog.groupShoes, '鞋'),
-              chip(WardrobeCatalog.groupBag, '包'),
-              chip(WardrobeCatalog.groupAccessory, '配饰'),
+              // +44 五类平级直选（含帽子）。
+              for (final c in WardrobeCatalog.mainCategories)
+                chip(c, WardrobeCatalog.categoryLabels[c] ?? c),
             ],
           ),
           const SizedBox(height: 4),
@@ -388,7 +375,7 @@ class _WardrobePageState extends State<WardrobePage> {
             PopupMenuItem<String>(
               value: WardrobeDatabase.statusCare,
               child: Text(
-                  '${_statusMark(status, WardrobeDatabase.statusCare)} ${WardrobeCatalog.careLabelOfGroup[WardrobeCatalog.groupOfCategory[category]] ?? '待处理'}'),
+                  '${_statusMark(status, WardrobeDatabase.statusCare)} ${WardrobeCatalog.careLabelOfCategory[WardrobeCatalog.normalizeCategory(category)] ?? '待处理'}'),
             ),
             PopupMenuItem<String>(
               value: WardrobeDatabase.statusWashed,
@@ -564,14 +551,11 @@ class _WardrobePageState extends State<WardrobePage> {
     final nameC = TextEditingController(text: existing?['name'] as String? ?? '');
     final colorC = TextEditingController(text: existing?['color'] as String? ?? '');
     final styleC = TextEditingController(text: existing?['style'] as String? ?? '');
-    String category = existing?['category'] as String? ?? 'top';
-    // +43 返工③：两级品类——先选大类（衣服/鞋/包/配饰），再选子类；
-    // 编辑回填时按旧细类反推所属大类。切换大类时旧子类不合法则自动落到
-    // 该大类第一个子类（不做隐式魔法，只做「选择器一致性」）。
-    String group = existing != null
-        ? (WardrobeCatalog.groupOfCategory[existing['category'] as String?]
-                ?? WardrobeCatalog.groupClothes)
-        : WardrobeCatalog.groupClothes;
+    String category = existing != null
+        // +44：编辑旧数据回填归一为五类值（保存后旧细类值归一入库）。
+        ? WardrobeCatalog.normalizeCategory(
+            existing['category'] as String? ?? 'clothes')
+        : WardrobeCatalog.catClothes;
     String season = existing?['season'] as String? ?? 'all';
     String occasion = existing?['occasion'] as String? ?? 'daily';
     int? locationId = (existing?['location_id'] as num?)?.toInt();
@@ -630,40 +614,12 @@ class _WardrobePageState extends State<WardrobePage> {
                   decoration: const InputDecoration(labelText: '名称'),
                 ),
                 const SizedBox(height: 6),
-                // 品类两级（+43 返工③）：先大类，再子类（PM 口径
-                // 「录入衣服时先选品类衣服，再选子类」）。
-                Wrap(
-                  key: const Key('wardrobe_group_chips'),
-                  spacing: 6,
-                  children: <Widget>[
-                    for (final g in <String>[
-                      WardrobeCatalog.groupClothes,
-                      WardrobeCatalog.groupShoes,
-                      WardrobeCatalog.groupBag,
-                      WardrobeCatalog.groupAccessory,
-                    ])
-                      ChoiceChip(
-                        label: Text(
-                            WardrobeCatalog.groupLabels[g] ?? g,
-                            style: const TextStyle(fontSize: 12)),
-                        selected: group == g,
-                        onSelected: (_) => setSheetState(() {
-                          group = g;
-                          final subs = _categoriesOfGroup(g);
-                          if (!subs.contains(category)) {
-                            category = subs.first;
-                          }
-                        }),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                // 子类（衣服=上装/下装/外套/连衣裙/**套装**）。
+                // 品类**五类平级直选**（+44 返工③，PM 口径：无二级子类）。
                 Wrap(
                   key: const Key('wardrobe_category_chips'),
                   spacing: 6,
                   children: <Widget>[
-                    for (final c in _categoriesOfGroup(group))
+                    for (final c in WardrobeCatalog.mainCategories)
                       ChoiceChip(
                         label: Text(
                             WardrobeCatalog.categoryLabels[c] ?? c,

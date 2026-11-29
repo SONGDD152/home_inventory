@@ -75,9 +75,12 @@ List<DomainModule> modulesOf(InventoryDomain domain) {
         ),
         DomainModule(
           id: 'wardrobe',
-          label: '衣橱',
-          icon: Icons.checkroom,
-          // V4.4.3（+42 衣橱模块）：占位转正（PM 开工回执「独立模块·一步到位」）。
+          // V4.4.5（+44 衣寝返工）：底栏「衣橱」→「衣寝」（衣橱+床品
+          // 合并大模块，侧栏切换；模块 id 保持 'wardrobe' 不动——选中态
+          // 按 id 记忆，改 id 会让老用户选中态错位）。
+          label: '衣寝',
+          icon: Icons.king_bed,
+          // V4.4.3（+42 衣橱模块）：占位转正。
           kind: ModuleKind.wardrobe,
         ),
         DomainModule(

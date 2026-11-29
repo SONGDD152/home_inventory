@@ -27,6 +27,11 @@ class DataOverviewStats {
     this.wardrobeByCategory = const <String, int>{},
     this.wardrobeBySeason = const <String, int>{},
     this.wardrobeStaleCount = 0,
+    // V4.4.5（+44 返工⑤）：床品段（独立 bedding.db，不跟衣橱混算）。
+    this.beddingTotal = 0,
+    this.beddingByCategory = const <String, int>{},
+    this.beddingBySeason = const <String, int>{},
+    this.beddingStaleCount = 0,
   });
 
   /// 物品总件数（生活+工作活跃物品）。
@@ -81,6 +86,19 @@ class DataOverviewStats {
 
   /// V4.4.3（+42 衣橱）：久未用件数（clean 且超 90 天未用，含从未用）。
   final int wardrobeStaleCount;
+
+  /// V4.4.5（+44 返工⑤）：床品总件数（未删，独立 bedding.db）。
+  final int beddingTotal;
+
+  /// V4.4.5（+44 返工⑤）：床品四类分布（被子/褥子/床垫/床单被套→件数，
+  /// 只统计床品内部）。
+  final Map<String, int> beddingByCategory;
+
+  /// V4.4.5（+44 返工⑤）：床品季节分布。
+  final Map<String, int> beddingBySeason;
+
+  /// V4.4.5（+44 返工⑤）：床品久未用件数（clean 且超 90 天未按最近使用）。
+  final int beddingStaleCount;
 }
 
 /// 数据概况页：纯展示 + 刷新按钮，数据由 [loadStats] 注入。
@@ -244,11 +262,12 @@ class _DataOverviewPageState extends State<DataOverviewPage> {
                 .map((e) => '${e.key} ${e.value}').join(' · ')),
         ]),
         // V4.4.3（+42 衣橱）：衣橱统计区块（有数据才显示，纯本地）。
+        // V4.4.5（+44）：五类平级分布（含帽子；旧细类归一聚合）。
         if (s.wardrobeTotal > 0)
           _section('data_overview_wardrobe', '衣橱', <Widget>[
             _row('物品总数', '${s.wardrobeTotal} 件'),
             if (s.wardrobeByCategory.isNotEmpty)
-              _row('四类分布', s.wardrobeByCategory.entries
+              _row('五类分布', s.wardrobeByCategory.entries
                   .map((e) => '${_wardrobeGroupLabel(e.key)} ${e.value} 件')
                   .join(' · ')),
             if (s.wardrobeBySeason.isNotEmpty)
@@ -257,6 +276,22 @@ class _DataOverviewPageState extends State<DataOverviewPage> {
                   .join(' · ')),
             if (s.wardrobeStaleCount > 0)
               _row('久未用（90天+）', '${s.wardrobeStaleCount} 件'),
+          ]),
+        // V4.4.5（+44 返工⑤，PM 追加）：床品统计区块——独立 bedding.db，
+        // 四类分布只统计床品内部，**不跟衣橱混算**。
+        if (s.beddingTotal > 0)
+          _section('data_overview_bedding', '床品', <Widget>[
+            _row('总件数', '${s.beddingTotal} 件'),
+            if (s.beddingByCategory.isNotEmpty)
+              _row('四类分布', s.beddingByCategory.entries
+                  .map((e) => '${_beddingCategoryLabel(e.key)} ${e.value} 件')
+                  .join(' · ')),
+            if (s.beddingBySeason.isNotEmpty)
+              _row('季节分布', s.beddingBySeason.entries
+                  .map((e) => '${_wardrobeSeasonLabel(e.key)} ${e.value} 件')
+                  .join(' · ')),
+            if (s.beddingStaleCount > 0)
+              _row('久未用（90天+）', '${s.beddingStaleCount} 件'),
           ]),
         _section('data_overview_storage', '本地存储', <Widget>[
           _row('备份文件', '${s.backupCount} 份 · ${_mb(s.backupBytes)}'),
@@ -294,15 +329,26 @@ class _DataOverviewPageState extends State<DataOverviewPage> {
   static String _kb(int bytes) =>
       '${(bytes / 1024).toStringAsFixed(1)} KB';
 
-  /// V4.4.3（+42 衣橱）：四大类展示名（键=group 常量）。
+  /// V4.4.5（+44）：五类展示名（+44 五类平级，含帽子）。
   static const Map<String, String> _wardrobeGroupNames = <String, String>{
     'clothes': '衣服',
     'shoes': '鞋',
+    'hat': '帽子',
     'bag': '包',
     'accessory': '配饰',
   };
   static String _wardrobeGroupLabel(String key) =>
       _wardrobeGroupNames[key] ?? key;
+
+  /// V4.4.5（+44 返工⑤）：床品四类展示名。
+  static const Map<String, String> _beddingCategoryNames = <String, String>{
+    'quilt': '被子',
+    'pad': '褥子',
+    'mattress': '床垫',
+    'bedding_set': '床单被套',
+  };
+  static String _beddingCategoryLabel(String key) =>
+      _beddingCategoryNames[key] ?? key;
 
   /// V4.4.3（+42 衣橱）：季节展示名。
   static const Map<String, String> _wardrobeSeasonNames = <String, String>{

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import 'data/daily_report_service.dart';
 import 'data/domain.dart';
+import 'data/bedding_database.dart';
 import 'data/inventory_database.dart';
 import 'data/knowledge_database.dart';
 import 'data/report_state_store.dart';
@@ -45,6 +46,9 @@ Future<void> main() async {
   // 枚举、不注册进 hub**（顶栏分段与 partitionDomains 都是枚举注册表驱动，
   // 加枚举值会自动多出顶栏第五栏；衣橱入口定案=生活区底栏占位转正）。
   final wardrobe = WardrobeDatabase();
+  // V4.4.5（+44 衣寝返工）：独立第五物理库 bedding.db——床品独立模块
+  //（四类/独立位置/四态/催办/换季），与衣橱各自独立库、独立备份。
+  final bedding = BeddingDatabase();
   final hub = DomainHub(
     life: life,
     work: work,
@@ -78,9 +82,10 @@ Future<void> main() async {
       // （home_page 组合根两域都接了），导出却只见生活区条目，
       // 工作区进行中/明日前瞻全部丢失（真机 2026-11-28 打回）。
       ScheduleReminderSource(work, InventoryDomain.work),
-      // V4.4.3（+42 衣橱）：衣橱催办源——日报与概览**同一份口径**
-      //（漏接=导出缺衣橱催办段，V4.1.5 同款教训）。
-      WardrobeCareReminderSource(wardrobe),
+      // V4.4.3（+42 衣橱）→ V4.4.5（+44）衣寝催办源——衣橱+床品待处理项
+      // **合并显示**，日报与概览**同一份口径**
+      //（漏接=导出缺衣寝催办段，V4.1.5 同款教训）。
+      WardrobeCareReminderSource(wardrobe, bedding),
     ],
     // V4.3（+37）：日报知识段——单份跨域日报的知识系统段（有则显示）。
     knowledgeReader: knowledge,
@@ -92,6 +97,7 @@ Future<void> main() async {
     reportService: reportService,
     knowledgeStore: knowledge,
     wardrobeStore: wardrobe,
+    beddingStore: bedding,
   ));
 
   // 补生成不阻塞首帧：失败也不影响 App（日报只是附加功能）。
@@ -115,6 +121,7 @@ class HomeInventoryApp extends StatelessWidget {
     this.reportService,
     this.knowledgeStore,
     this.wardrobeStore,
+    this.beddingStore,
   });
 
   final InventoryDatabase database;
@@ -131,6 +138,9 @@ class HomeInventoryApp extends StatelessWidget {
   /// V4.4.3（+42）衣橱读写口（null = 衣橱模块保持占位页）。
   final WardrobeDatabase? wardrobeStore;
 
+  /// V4.4.5（+44 衣寝返工）床品读写口（null = 侧栏床品项置灰）。
+  final BeddingDatabase? beddingStore;
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
@@ -144,6 +154,7 @@ class HomeInventoryApp extends StatelessWidget {
         reportService: reportService,
         knowledgeStore: knowledgeStore,
         wardrobeStore: wardrobeStore,
+        beddingStore: beddingStore,
       ),
     );
   }

@@ -1,4 +1,5 @@
 import '../data/domain.dart';
+import '../data/bedding_database.dart';
 import '../data/inventory_database.dart';
 import '../data/inventory_repository.dart';
 import '../data/knowledge_database.dart';
@@ -52,10 +53,12 @@ class FullSystemBackup {
     required Map<InventoryDomain, InventoryRepository> repositories,
     KnowledgeDatabase? knowledgeStore,
     WardrobeDatabase? wardrobeStore,
+    BeddingDatabase? beddingStore,
   })  : _repositories =
             Map<InventoryDomain, InventoryRepository>.of(repositories),
         _knowledgeStore = knowledgeStore,
-        _wardrobeStore = wardrobeStore;
+        _wardrobeStore = wardrobeStore,
+        _beddingStore = beddingStore;
 
   final Map<InventoryDomain, InventoryRepository> _repositories;
 
@@ -67,8 +70,15 @@ class FullSystemBackup {
   /// 常量字符串 [wardrobePartitionKey]。
   final WardrobeDatabase? _wardrobeStore;
 
+  /// V4.4.5（+44 衣寝返工）：床品读写口（null = 无床品能力，bedding
+  /// 分区恒空壳）。床品与衣橱各自独立库、独立备份分区（PM 第五/四条）。
+  final BeddingDatabase? _beddingStore;
+
   /// 衣橱分区键（全系统备份 JSON 的 domains 键与分区 body 的 domain 字段）。
   static const String wardrobePartitionKey = 'wardrobe';
+
+  /// V4.4.5（+44）：床品分区键（非枚举域，同 wardrobe 口径）。
+  static const String beddingPartitionKey = 'bedding';
 
   /// 全系统备份的类型标识（顶层 `kind` 字段）。
   static const String kindFullSystem = 'full_system';
@@ -129,6 +139,19 @@ class FullSystemBackup {
         'schemaVersion': WardrobeDatabase.version,
       };
     }
+    // V4.4.5（+44 衣寝返工）：bedding 分区——真数据或空壳（同款口径）。
+    if (_beddingStore != null) {
+      final body = await _beddingStore.exportBackup();
+      BackupIntegrity.ensureValid(body,
+          knowledge: false, wardrobe: false, bedding: true);
+      entries[beddingPartitionKey] = body;
+    } else {
+      entries[beddingPartitionKey] = <String, Object?>{
+        'app': 'home_inventory',
+        'domain': beddingPartitionKey,
+        'schemaVersion': BeddingDatabase.version,
+      };
+    }
     return <String, Object?>{
       'app': 'home_inventory',
       'kind': kindFullSystem,
@@ -173,12 +196,14 @@ class FullSystemBackup {
     // ④⑤ 逐条校验：key 已知、条目归属一致、版本不高于当前库。
     // V4.2.3：白名单从「仓储域」扩为「分区覆盖域」（含 knowledge 壳分区）。
     // V4.4.3（+42）：白名单再加 'wardrobe'（常量字符串键，不入枚举）。
+    // V4.4.5（+44）：白名单再加 'bedding'（床品独立分区）。
     final validated = <String, Map<String, Object?>>{};
     for (final entry in rawDomains.entries) {
       final key = '${entry.key}';
       final domain = InventoryDomain.fromId(key);
       final isWardrobe = key == wardrobePartitionKey;
-      if ((domain == null && !isWardrobe) ||
+      final isBedding = key == beddingPartitionKey;
+      if ((domain == null && !isWardrobe && !isBedding) ||
           (domain != null && !partitionDomains.contains(domain))) {
         throw ArgumentError.value(
           key,
@@ -217,11 +242,14 @@ class FullSystemBackup {
       // 仓储两库 v14（+38 借出补丁起，v13→v14 加 loans.from_location_id）
       // ——分域版本号各自演进（台账留档）。
       // V4.4.3（+42）：wardrobe.db 独立版本（首版 v1）。
+      // V4.4.5（+44）：bedding.db 独立版本（首版 v1）。
       final maxVersion = domain == InventoryDomain.knowledge
           ? KnowledgeDatabase.version
           : isWardrobe
               ? WardrobeDatabase.version
-              : InventoryDatabase.currentSchemaVersion;
+              : isBedding
+                  ? BeddingDatabase.version
+                  : InventoryDatabase.currentSchemaVersion;
       if (schemaVersion == null || schemaVersion > maxVersion) {
         throw ArgumentError.value(
           schemaVersion,
@@ -250,6 +278,10 @@ class FullSystemBackup {
           await _wardrobeStore.restoreBackup(entry.value);
           continue;
         }
+        if (key == beddingPartitionKey && _beddingStore != null) {
+          await _beddingStore.restoreBackup(entry.value);
+          continue;
+        }
         final extraKeys = entry.value.keys
             .where((k) =>
                 k != 'app' && k != 'domain' && k != 'schemaVersion')
@@ -259,7 +291,9 @@ class FullSystemBackup {
               ? '（知识库尚未建库）'
               : key == wardrobePartitionKey
                   ? '（衣橱库尚未启用）'
-                  : '（该区域在当前应用未启用）';
+                  : key == beddingPartitionKey
+                      ? '（床品库尚未启用）'
+                      : '（该区域在当前应用未启用）';
           throw ArgumentError.value(
             key,
             'domains',
@@ -296,6 +330,19 @@ class FullSystemBackup {
           final outfitCount =
               (b[WardrobeDatabase.tableOutfits] as List?)?.length ?? 0;
           lines.add('衣橱：$itemCount 件物品 / $outfitCount 套搭配');
+        }
+        continue;
+      }
+      // V4.4.5（+44 衣寝返工）：bedding 分区单独描述。
+      if ('${entry.key}' == beddingPartitionKey && body is Map) {
+        final b = <String, Object?>{
+          for (final e in body.entries) '${e.key}': e.value,
+        };
+        if (!b.containsKey(BeddingDatabase.tableItems)) {
+          lines.add('床品：暂无数据（备份通道已就绪，床品启用后自动纳入）');
+        } else {
+          final itemCount = (b[BeddingDatabase.tableItems] as List?)?.length ?? 0;
+          lines.add('床品：$itemCount 件');
         }
         continue;
       }

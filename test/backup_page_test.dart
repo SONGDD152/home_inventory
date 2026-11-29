@@ -290,8 +290,9 @@ void main() {
     expect(written['kind'], 'full_system');
     // V4.2.3（+36 终审）：knowledge 空壳分区恒在。
     // V4.4.3（+42 衣橱）：wardrobe 空壳分区恒在（四域 JSON）。
+    // V4.4.5（+44 衣寝返工）：bedding 空壳分区恒在（五域 JSON）。
     expect((written['domains']! as Map<String, Object?>).keys.toSet(),
-        <String>{'life', 'work', 'knowledge', 'wardrobe'});
+        <String>{'life', 'work', 'knowledge', 'wardrobe', 'bedding'});
     expect(find.textContaining('含生活区+工作区'), findsOneWidget);
   });
 

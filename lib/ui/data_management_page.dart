@@ -12,6 +12,7 @@ import '../data/excel_exporter.dart';
 import '../data/inventory_repository.dart';
 import '../data/item_docx_exporter.dart';
 import '../data/knowledge_database.dart';
+import '../data/bedding_database.dart';
 import '../data/wardrobe_database.dart';
 import '../domain/backup_archiver.dart';
 import '../domain/full_system_backup.dart';
@@ -52,6 +53,7 @@ class DataManagementView extends StatefulWidget {
     this.wordFileWriter,
     this.knowledgeStore,
     this.wardrobeStore,
+    this.beddingStore,
   });
 
   /// 生活区仓储（生活区备份/恢复/Excel/Word 的对象）。
@@ -82,6 +84,9 @@ class DataManagementView extends StatefulWidget {
 
   /// V4.4.3（+42 衣橱）：衣橱库实例；null = 衣橱区按钮保持置灰。
   final WardrobeDatabase? wardrobeStore;
+
+  /// V4.4.5（+44 衣寝返工）：床品库实例；null = 床品区按钮保持置灰。
+  final BeddingDatabase? beddingStore;
 
   @override
   State<DataManagementView> createState() => _DataManagementViewState();
@@ -399,6 +404,66 @@ class _DataManagementViewState extends State<DataManagementView> {
     setState(() => _busy = false);
   }
 
+  // ---- 区⑥：床品区（V4.4.5 +44：注入 beddingStore 即解锁） ----
+
+  /// 床品备份：导出 bedding 库 JSON → 系统分享（衣橱区同 UX）。
+  Future<void> _shareBeddingBackup() async {
+    final store = widget.beddingStore;
+    if (store == null) return;
+    setState(() => _busy = true);
+    try {
+      final backup = await store.exportBackup();
+      final backupJson = jsonEncode(backup);
+      final path = await _gateway.writeBackupFile(backupJson);
+      await _gateway.shareFile(path);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('床品备份已生成：${path.split('/').last} · '
+            '${backupSizeHint(utf8.encode(backupJson).length)}')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('导出失败：$e')),
+      );
+    }
+    if (!mounted) return;
+    setState(() => _busy = false);
+  }
+
+  /// 床品恢复：文件选择器挑 JSON → 强校验 → 清空重灌 → SnackBar 报件数。
+  Future<void> _restoreBedding() async {
+    final store = widget.beddingStore;
+    if (store == null) return;
+    final path = await _gateway.pickBackupFile();
+    if (!mounted) return;
+    if (path == null) return; // 用户取消：静默。
+    setState(() => _busy = true);
+    try {
+      final content = await _gateway.readBackupFile(path);
+      final data = jsonDecode(content) as Map<String, Object?>;
+      await store.restoreBackup(data);
+      if (!mounted) return;
+      final total = await store.totalCount();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('床品已恢复：$total 件')),
+      );
+    } on ArgumentError catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.message is String ? e.message : '恢复被拒绝')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('恢复失败：$e')),
+      );
+    }
+    if (!mounted) return;
+    setState(() => _busy = false);
+  }
+
   @override
   Widget build(BuildContext context) {
     final fullSystem = widget.fullSystem;
@@ -555,6 +620,60 @@ class _DataManagementViewState extends State<DataManagementView> {
                     padding: EdgeInsets.only(top: 6),
                     child: Text(
                       '衣橱模块启用后开放',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 12, color: Colors.grey),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const Divider(),
+          // ---- 区⑥：床品区（V4.4.5 +44：注入 beddingStore 即解锁）----
+          Container(
+            key: const Key('data_section_bedding'),
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                _sectionHeader('床品区',
+                    note: widget.beddingStore != null
+                        ? '床品数据的备份/恢复（独立 bedding.db）；全系统备份文件也包含床品分区。'
+                        : '床品模块启用后，这里的备份/恢复自动生效；'
+                            '全系统备份文件已预留床品分区，不会丢数据。'),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: FilledButton.tonalIcon(
+                        key: Key(widget.beddingStore != null
+                            ? 'data_bedding_backup'
+                            : 'data_bedding_backup_disabled'),
+                        onPressed: (widget.beddingStore != null && !_busy)
+                            ? _shareBeddingBackup
+                            : null,
+                        icon: const Icon(Icons.ios_share),
+                        label: const Text('床品备份'),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        key: Key(widget.beddingStore != null
+                            ? 'data_bedding_restore'
+                            : 'data_bedding_restore_disabled'),
+                        onPressed: (widget.beddingStore != null && !_busy)
+                            ? _restoreBedding
+                            : null,
+                        icon: const Icon(Icons.restore),
+                        label: const Text('床品恢复'),
+                      ),
+                    ),
+                  ],
+                ),
+                if (widget.beddingStore == null)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 6),
+                    child: Text(
+                      '床品模块启用后开放',
                       textAlign: TextAlign.center,
                       style: TextStyle(fontSize: 12, color: Colors.grey),
                     ),

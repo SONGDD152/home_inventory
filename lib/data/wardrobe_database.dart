@@ -55,11 +55,22 @@ class WardrobeDatabase {
 
   // ---------- 品类/季节/场合/状态 常量（底层统一存） ----------
 
-  /// 品类细类：上装/下装/外套/连衣裙/**套装（+43 返工）**/鞋/包/配饰。
-  /// +43 口径：套装不是独立品类，是衣服大类下的子类，跟上装/下装并列。
+  /// 品类**五类平级**（+44 返工，PM 口径）：衣服/鞋/帽子/包/配饰，
+  /// 无二级子类（推翻 +43 两级录入与「套装」细类口径）。新录入只写五类值。
   static const List<String> categories = <String>[
-    'top', 'bottom', 'outer', 'dress', 'suit', 'shoes', 'bag', 'accessory',
+    'clothes', 'shoes', 'hat', 'bag', 'accessory',
   ];
+
+  /// 旧版细类（+42/+43 录入值）：**只作兼容白名单**——旧数据行不改库，
+  /// 展示/状态/推荐/统计前经 WardrobeCatalog.normalizeCategory 归一；
+  /// 新录入不再产生这些值。备份完整性校验按 [validCategoryValues] 放行。
+  static const List<String> legacyCategories = <String>[
+    'top', 'bottom', 'outer', 'dress', 'suit',
+  ];
+
+  /// 备份完整性校验白名单 = 五类 + 旧细类（旧备份/旧数据都能过校验）。
+  static List<String> get validCategoryValues =>
+      <String>[...categories, ...legacyCategories];
 
   /// 季节：春/夏/秋/冬/四季通用。
   static const List<String> seasons = <String>[
@@ -262,7 +273,9 @@ class WardrobeDatabase {
   }) async {
     final db = await open();
     if (name.trim().isEmpty) throw ArgumentError('名称不能为空');
-    if (!categories.contains(category)) {
+    // +44：白名单=五类+旧细类并集（旧数据行不改库可编辑；新录入的
+    // 五类值由 UI 产生）。
+    if (!validCategoryValues.contains(category)) {
       throw ArgumentError('未知品类：$category');
     }
     if (!seasons.contains(season)) throw ArgumentError('未知季节：$season');
@@ -309,7 +322,8 @@ class WardrobeDatabase {
   }) async {
     final db = await open();
     if (name.trim().isEmpty) throw ArgumentError('名称不能为空');
-    if (!categories.contains(category)) {
+    // +44：同 addItem，白名单=五类+旧细类并集。
+    if (!validCategoryValues.contains(category)) {
       throw ArgumentError('未知品类：$category');
     }
     if (!seasons.contains(season)) throw ArgumentError('未知季节：$season');

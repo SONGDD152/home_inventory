@@ -273,34 +273,40 @@ void main() {
           'created_at': id,
         };
 
-    test('⑩ recommend：上装+下装组合 + 槽位轮换出多套（连衣裙补足）', () {
+    test('⑩ recommend：衣服主体+配件槽位出多套（+44 五类口径改写）', () {
       final sets = WardrobeRecommender.recommend(<Map<String, Object?>>[
         item(1, 'top'), item(2, 'bottom'), item(3, 'shoes'),
         item(4, 'bag'), item(5, 'accessory'),
         item(6, 'top'), item(7, 'bottom'),
-        item(8, 'dress'), // 连衣裙补第三套（2 主体对只有 2 套，不硬凑）。
+        item(8, 'dress'), // 旧细类归一后共 6 件衣服 → 推满 3 套。
       ]);
       expect(sets.length, 3);
       for (final s in sets) {
-        // 每套必有主体（上装+下装，或连衣裙）。
+        // +44 口径：每套=1 件衣服主体（旧细类归一为 clothes）+配件。
         expect(
-            s.any((i) => i['category'] == 'top') ||
-                s.any((i) => i['category'] == 'dress'),
+            s.any((i) =>
+                WardrobeCatalog.normalizeCategory(
+                    i['category'] as String) == 'clothes'),
             isTrue);
+        // 配件槽位有则配：鞋/包/配饰各进一套。
+        expect(s.any((i) => i['category'] == 'shoes'), isTrue);
       }
       // 缺主体件 → 凑不出套，绝不硬凑。
       expect(WardrobeRecommender.recommend(<Map<String, Object?>>[item(9, 'shoes')]),
           isEmpty);
     });
 
-    test('⑪ recommend：连衣裙可当主体补套；久未穿排前（确定性）', () {
+    test('⑪ recommend：旧细类单件可当主体；久未穿排前（确定性，+44 改写）', () {
       final sets = WardrobeRecommender.recommend(<Map<String, Object?>>[
         item(1, 'dress'), item(2, 'shoes'),
       ], maxSets: 3);
       expect(sets.length, 1);
-      expect(sets.single.first['category'], 'dress');
+      expect(
+          WardrobeCatalog.normalizeCategory(
+              sets.single.first['category'] as String),
+          'clothes');
 
-      // last_used 早的排前：lastUsed=null 最前。
+      // last_used 早的排前：lu1(id3) 最前（4 件衣服各出 1 套主体）。
       final two = WardrobeRecommender.recommend(<Map<String, Object?>>[
         item(1, 'top', lastUsed: 500),
         item(2, 'top', lastUsed: 100),
@@ -308,9 +314,9 @@ void main() {
         item(4, 'bottom', lastUsed: 2),
       ], maxSets: 2);
       expect(two.length, 2);
-      // 主体对1：top 久未穿=lu100(id2)；bottom 久未穿=lu1（id=3，不是 1）。
-      expect(two[0].where((i) => i['category'] == 'top').first['id'], 2);
-      expect(two[0].where((i) => i['category'] == 'bottom').first['id'], 3);
+      // 主体排序：lu1(id3) 最久未穿排第一套，lu2(id4) 第二套。
+      expect(two[0].first['id'], 3);
+      expect(two[1].first['id'], 4);
     });
 
     test('⑫ suggestedSeason + 催办文案 + 等待天数', () {
@@ -517,37 +523,53 @@ void main() {
       expect(mainSrc.contains("InventoryDomain.wardrobe"), isFalse);
     });
 
-    test('⑱ 接线锁①：底栏占位转正 + _buildBody 分派 WardrobePage', () {
+    test('⑱ 接线锁①：底栏占位转正 + _buildBody 分派衣寝容器（+44 改写）', () {
       final moduleSrc = codeOnly('lib/ui/home_module.dart');
       expect(moduleSrc.contains('ModuleKind.wardrobe'), isTrue);
       expect(moduleSrc.contains('kind: ModuleKind.wardrobe'), isTrue);
+      // V4.4.5（+44）：底栏文案「衣寝」。
+      expect(moduleSrc.contains("label: '衣寝'"), isTrue);
 
       final pageSrc = codeOnly('lib/ui/home_page.dart');
       expect(pageSrc.contains('case ModuleKind.wardrobe:'), isTrue);
-      expect(pageSrc.contains('WardrobePage(store: widget.wardrobeStore!)'),
-          isTrue);
+      expect(pageSrc.contains('BeddingHubPage('), isTrue);
+      expect(pageSrc.contains('wardrobeStore: widget.wardrobeStore!'), isTrue);
+      expect(pageSrc.contains('beddingStore: widget.beddingStore'), isTrue);
     });
 
-    test('⑲ 接线锁②：组合根注入链三环齐（App→HomePage→分派）', () {
+    test('⑲ 接线锁②：组合根注入链三环齐（App→HomePage→分派，+44 改写）', () {
       final mainSrc = codeOnly('lib/main.dart');
       expect(mainSrc.contains('wardrobeStore: wardrobe'), isTrue);
+      // V4.4.5（+44）：床品库组合根建库 + 注入（衣寝第五环）。
+      expect(mainSrc.contains('BeddingDatabase()'), isTrue);
+      expect(mainSrc.contains('beddingStore: bedding'), isTrue);
       final pageSrc = codeOnly('lib/ui/home_page.dart');
       expect(pageSrc.contains('this.wardrobeStore,'), isTrue);
       expect(pageSrc.contains('final WardrobeDatabase? wardrobeStore;'), isTrue);
-      // 日报源同口径（V4.1.5 漏接教训）。
-      expect(mainSrc.contains('WardrobeCareReminderSource(wardrobe)'), isTrue);
+      expect(pageSrc.contains('this.beddingStore,'), isTrue);
+      expect(pageSrc.contains('final BeddingDatabase? beddingStore;'), isTrue);
+      // 日报源同口径（V4.1.5 漏接教训）：合并催办源双库注入。
+      expect(mainSrc.contains('WardrobeCareReminderSource(wardrobe, bedding)'),
+          isTrue);
     });
 
-    test('⑳ 接线锁③：概览催办源注册 + 备份面板注入', () {
+    test('⑳ 接线锁③：概览催办源注册 + 备份面板注入（+44 改写）', () {
       final pageSrc = codeOnly('lib/ui/home_page.dart');
-      expect(pageSrc.contains('WardrobeCareReminderSource(widget.wardrobeStore!)'),
+      expect(
+          pageSrc.contains(
+              'WardrobeCareReminderSource(\n          widget.wardrobeStore!, widget.beddingStore)'),
           isTrue);
       expect(pageSrc.contains('wardrobeStore: widget.wardrobeStore,'), isTrue);
+      expect(pageSrc.contains('beddingStore: widget.beddingStore,'), isTrue);
       final dmSrc = codeOnly('lib/ui/data_management_page.dart');
       expect(dmSrc.contains('this.wardrobeStore,'), isTrue);
+      expect(dmSrc.contains('this.beddingStore,'), isTrue);
       expect(dmSrc.contains("Key('data_section_wardrobe')"), isTrue);
+      expect(dmSrc.contains("Key('data_section_bedding')"), isTrue);
       expect(dmSrc.contains("_shareWardrobeBackup"), isTrue);
       expect(dmSrc.contains("_restoreWardrobe"), isTrue);
+      expect(dmSrc.contains("_shareBeddingBackup"), isTrue);
+      expect(dmSrc.contains("_restoreBedding"), isTrue);
     });
 
     test('㉑ 接线锁④：数据概况衣橱段 + 库文件列表含 wardrobe.db', () {
@@ -560,9 +582,9 @@ void main() {
       expect(overviewSrc.contains("'data_overview_wardrobe'"), isTrue);
     });
 
-    test('㉒ 版号锁：pubspec 4.4.4+43（V4.4.4 衣橱返工版）', () {
+    test('㉒ 版号锁：pubspec 4.4.5+44（V4.4.5 衣寝返工版）', () {
       final pubspec = File('pubspec.yaml').readAsStringSync();
-      expect(pubspec, contains('version: 4.4.4+43'));
+      expect(pubspec, contains('version: 4.4.5+44'));
       // image_picker 依赖留痕（PM 拍板加原生依赖）。
       expect(pubspec, contains('image_picker:'));
     });

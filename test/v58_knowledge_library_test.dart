@@ -322,8 +322,9 @@ void main() {
     final backup = await service.exportAll();
     final domains = backup['domains']! as Map<String, Object?>;
     // V4.4.3（+42 衣橱）：wardrobe 空壳分区恒在（四域 JSON）。
+    // V4.4.5（+44 衣寝返工）：bedding 空壳分区恒在（五域 JSON）。
     expect(domains.keys.toSet(),
-        <String>{'life', 'work', 'knowledge', 'wardrobe'});
+        <String>{'life', 'work', 'knowledge', 'wardrobe', 'bedding'});
     final knowledge = domains['knowledge']! as Map<String, Object?>;
     expect(knowledge['schemaVersion'], KnowledgeDatabase.version,
         reason: 'knowledge 分区版本号 = 14（分域版本号）');

@@ -396,6 +396,7 @@ class _FakeKnowledgeStore extends KnowledgeDatabase {
         'knowledge_entry_tags': const <Object?>[],
         'knowledge_links': const <Object?>[],
         'knowledge_entry_meta': const <Object?>[],
+        'knowledge_annotations': annotationsFake.map(Map.of).toList(),
       };
 
   /// 恢复 = 清空重灌（与真库口径一致）。
@@ -523,6 +524,44 @@ class _FakeKnowledgeStore extends KnowledgeDatabase {
 
   @override
   Future<String> countSummary() async => countSummarySync();
+
+  // V4.4.1（+40）：批注 API 纯内存实现——widget 测试绝不碰真 ffi 库。
+  final List<Map<String, Object?>> annotationsFake = <Map<String, Object?>>[];
+
+  @override
+  Future<int> addAnnotation(int nodeId, String content) async {
+    final id = annotationsFake.length + 1;
+    annotationsFake.insert(0, <String, Object?>{
+      'id': id,
+      'node_id': nodeId,
+      'content': content,
+      'created_at': DateTime.now().millisecondsSinceEpoch,
+      'is_deleted': 0,
+    });
+    return id;
+  }
+
+  @override
+  Future<List<Map<String, Object?>>> annotationsOf(int nodeId) async =>
+      annotationsFake.where((a) => a['node_id'] == nodeId).toList();
+
+  @override
+  Future<Map<int, int>> annotationCountsOf(List<int> nodeIds) async =>
+      <int, int>{
+        for (final id in nodeIds)
+          id: annotationsFake.where((a) => a['node_id'] == id).length,
+      };
+
+  @override
+  Future<void> updateAnnotation(int annotationId, String content) async {}
+
+  @override
+  Future<void> deleteAnnotation(int annotationId) async {
+    annotationsFake.removeWhere((a) => a['id'] == annotationId);
+  }
+
+  @override
+  Future<Map<String, int>> tagDistribution() async => const <String, int>{};
 }
 
 // ---------- 数据管理页测试桩 ----------

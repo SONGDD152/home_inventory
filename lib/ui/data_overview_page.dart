@@ -20,6 +20,8 @@ class DataOverviewStats {
     required this.backupCount,
     required this.backupBytes,
     required this.dbBytes,
+    this.subjectDistribution = const <String, int>{},
+    this.tagDistribution = const <String, int>{},
   });
 
   /// 物品总件数（生活+工作活跃物品）。
@@ -51,16 +53,31 @@ class DataOverviewStats {
 
   /// 三本数据库文件大小（键=库文件名）。
   final Map<String, int> dbBytes;
+
+  /// V4.4.1（+40 P1-7）：按学科分布（学科名→未删条目数，纯本地统计）。
+  final Map<String, int> subjectDistribution;
+
+  /// V4.4.1（+40 P1-7）：按标签分布（标签名→条目数，纯本地统计）。
+  final Map<String, int> tagDistribution;
 }
 
 /// 数据概况页：纯展示 + 刷新按钮，数据由 [loadStats] 注入。
+///
+/// V4.4.1（+40 P0-1）：[embedded] = true 时不自带 Scaffold/AppBar，
+/// 作为概览「数据管理」签的整页内容（宿主已有 AppBar + TabBar）；
+/// false（默认）= 独立页形态（抽屉入口 push），两种形态共用同一套
+/// key 与数据加载逻辑，测试零回归。
 class DataOverviewPage extends StatefulWidget {
   const DataOverviewPage({
     super.key,
     required this.loadStats,
+    this.embedded = false,
   });
 
   final Future<DataOverviewStats> Function() loadStats;
+
+  /// true = 内嵌到概览页签（不套 Scaffold）；false = 独立页。
+  final bool embedded;
 
   @override
   State<DataOverviewPage> createState() => _DataOverviewPageState();
@@ -96,21 +113,14 @@ class _DataOverviewPageState extends State<DataOverviewPage> {
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('数据概况'),
-        actions: <Widget>[
-          IconButton(
-            key: const Key('data_overview_refresh'),
-            icon: const Icon(Icons.refresh),
-            tooltip: '刷新',
-            onPressed: _load,
-          ),
-        ],
-      ),
-      body: SafeArea(
+  Widget _refreshButton() => IconButton(
+        key: const Key('data_overview_refresh'),
+        icon: const Icon(Icons.refresh),
+        tooltip: '刷新',
+        onPressed: _load,
+      );
+
+  Widget _buildContent() => SafeArea(
         child: _loading
             ? const Center(child: CircularProgressIndicator())
             : _error != null
@@ -119,7 +129,27 @@ class _DataOverviewPageState extends State<DataOverviewPage> {
                     child: Text(_error!),
                   )
                 : _buildStats(_stats!),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.embedded) {
+      // 内嵌形态：整页就是数据概况（+40 P0-1），刷新按钮收在内容顶部，
+      // 不放备份按钮、不铺其他操作区。
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Align(alignment: Alignment.centerRight, child: _refreshButton()),
+          Expanded(child: _buildContent()),
+        ],
+      );
+    }
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('数据概况'),
+        actions: <Widget>[_refreshButton()],
       ),
+      body: _buildContent(),
     );
   }
 
@@ -175,6 +205,13 @@ class _DataOverviewPageState extends State<DataOverviewPage> {
           _row('半熟', '${s.halfRipe} 条'),
           _row('熟果', '${s.ripe} 条'),
           _row('创作表达', '${s.creativeEntries} 条'),
+          // V4.4.1（+40 P1-7）：学科/标签维度（有数据才显示，纯本地）。
+          if (s.subjectDistribution.isNotEmpty)
+            _row('学科分布', s.subjectDistribution.entries
+                .map((e) => '${e.key} ${e.value}').join(' · ')),
+          if (s.tagDistribution.isNotEmpty)
+            _row('标签分布', s.tagDistribution.entries
+                .map((e) => '${e.key} ${e.value}').join(' · ')),
         ]),
         _section('data_overview_storage', '本地存储', <Widget>[
           _row('备份文件', '${s.backupCount} 份 · ${_mb(s.backupBytes)}'),

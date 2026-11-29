@@ -1,8 +1,12 @@
 // ignore_for_file: deprecated_member_use
 // Flutter 3.50 将 material.dart 标记为 deprecated，Material 组件本版本仍可用。
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 
+import '../data/backup_gateway.dart';
 import '../data/knowledge_database.dart';
+import '../domain/knowledge_export.dart';
 import 'text_length_hint.dart';
 
 /// V4.3（+37 知识库功能）：知识系统页（顶栏第四栏的主体）。
@@ -26,10 +30,13 @@ import 'text_length_hint.dart';
 /// 不做清单：不自动算成熟度、不自动生成一句话核心、不跨域混写
 ///（知识只写 knowledge.db）、不进顶栏/底栏之外的任何栏位。
 class KnowledgePage extends StatefulWidget {
-  const KnowledgePage({super.key, required this.store});
+  const KnowledgePage({super.key, required this.store, this.gateway});
 
   /// 知识库读写口（组合根注入；本页不持仓储、不碰 life/work）。
   final KnowledgeDatabase store;
+
+  /// V4.4.1（+40）：系统分享/保存网关；null = 导出入口不可用（单测形态）。
+  final BackupGateway? gateway;
 
   @override
   State<KnowledgePage> createState() => _KnowledgePageState();
@@ -42,6 +49,13 @@ class _KnowledgePageState extends State<KnowledgePage>
 
   /// 搜索关键词（树视图页签）。
   String _searchQuery = '';
+
+  /// V4.4.1（+40 P2-9）：搜索结果筛选（纯 UI 过滤，查询仍全量）。
+  /// 模块 = 条目 / 学科 / 主题；时间范围 = 全部 / 近 7 天 / 近 30 天；
+  /// 标签 = 全部 / 已打标签（本仓标签无独立写入口，留筛选框架）。
+  String _searchModuleFilter = '全部';
+  String _searchTimeFilter = '全部';
+  String _searchTagFilter = '全部';
 
   /// V4.4.0（+39 P1-3）：树视图每个主题下条目分批渲染数（首屏 50，
   /// 滚到底加 50）。**查询逻辑不变**——store.childrenOf 仍全量取，
@@ -268,11 +282,45 @@ class _KnowledgePageState extends State<KnowledgePage>
         }
         final all = snap.data!;
         if (all.isEmpty) return _emptyHint('没有命中的条目。');
+        // V4.4.1（+40 P2-9）：按模块/时间/标签做纯 UI 过滤（查询仍全量）。
+        final filtered = all.where((row) {
+          final type = row['node_type'] as String? ?? '';
+          final moduleOk = _searchModuleFilter == '全部' ||
+              (_searchModuleFilter == '条目' && type == 'entry') ||
+              (_searchModuleFilter == '学科' && type == 'subject') ||
+              (_searchModuleFilter == '主题' && type == 'topic');
+          final learnedAt = (row['learned_at'] as num?)?.toInt();
+          final now = DateTime.now().millisecondsSinceEpoch;
+          final timeOk = _searchTimeFilter == '全部' ||
+              (learnedAt != null &&
+                  (_searchTimeFilter == '近 7 天'
+                      ? now - learnedAt <= 7 * 24 * 3600 * 1000
+                      : now - learnedAt <= 30 * 24 * 3600 * 1000));
+          // 标签维度：本仓 tags 表无写入口，全部/已打标签两档预留框架。
+          final tagOk = _searchTagFilter == '全部';
+          return moduleOk && timeOk && tagOk;
+        }).toList();
+        if (filtered.isEmpty) return _emptyHint('当前筛选下没有命中的条目。');
         // V4.4.0（+39 P1-3）：搜索结果 UI 只展示前 100 条，超出给提示。
         // 查询本身仍全量（_runSearch 传 limit: null），统计/导出不受影响。
-        final rows = all.length > 100 ? all.sublist(0, 100) : all;
+        final rows = filtered.length > 100 ? filtered.sublist(0, 100) : filtered;
         return Column(
           children: <Widget>[
+            // 筛选条（三行 DropdownButton，纯 UI 状态，不触发 DB 查询）。
+            Wrap(
+              spacing: 8,
+              children: <Widget>[
+                _filterDropdown('模块', <String>['全部', '条目', '学科', '主题'],
+                    _searchModuleFilter, (v) => setState(() => _searchModuleFilter = v!),
+                    'knowledge_search_filter_module'),
+                _filterDropdown('时间', <String>['全部', '近 7 天', '近 30 天'],
+                    _searchTimeFilter, (v) => setState(() => _searchTimeFilter = v!),
+                    'knowledge_search_filter_time'),
+                _filterDropdown('标签', <String>['全部'],
+                    _searchTagFilter, (v) => setState(() => _searchTagFilter = v!),
+                    'knowledge_search_filter_tag'),
+              ],
+            ),
             Expanded(
               child: ListView.builder(
                 key: const Key('knowledge_search_results'),
@@ -302,7 +350,7 @@ class _KnowledgePageState extends State<KnowledgePage>
                 },
               ),
             ),
-            if (all.length > 100)
+            if (filtered.length > 100)
               Padding(
                 padding: const EdgeInsets.all(8),
                 child: Text(
@@ -314,6 +362,24 @@ class _KnowledgePageState extends State<KnowledgePage>
           ],
         );
       },
+    );
+  }
+
+  Widget _filterDropdown(String label, List<String> options, String value,
+      ValueChanged<String?> onChanged, String key) {
+    return SizedBox(
+      width: 110,
+      child: DropdownButtonFormField<String>(
+        key: Key(key),
+        initialValue: options.contains(value) ? value : options.first,
+        isDense: true,
+        decoration: InputDecoration(labelText: label, isDense: true),
+        items: <DropdownMenuItem<String>>[
+          for (final option in options)
+            DropdownMenuItem<String>(value: option, child: Text(option)),
+        ],
+        onChanged: onChanged,
+      ),
     );
   }
 
@@ -853,6 +919,176 @@ class _KnowledgePageState extends State<KnowledgePage>
     return '${d.year}-$mm-$dd';
   }
 
+  // ---------- V4.4.1（+40）：读书报告双选项 / Markdown 导出 ----------
+
+  /// 取条目的原文与批注（两种导出共用；批注独立表，不碰原文）。
+  Future<(String, Map<String, String>, List<String>, String, List<String>)>
+      _entryExportData(int nodeId) async {
+    final detail = await widget.store.entryDetail(nodeId);
+    if (detail == null) throw StateError('条目不存在或已删除');
+    final node = detail['node'] as Map<String, Object?>;
+    final entry = detail['entry'] as Map<String, Object?>?;
+    final meta = detail['meta'] as Map<String, String>? ?? const {};
+    var annotations = <String>[];
+    try {
+      annotations = (await widget.store.annotationsOf(nodeId))
+          .map((a) => a['content'] as String? ?? '')
+          .where((s) => s.trim().isNotEmpty)
+          .toList();
+    } catch (_) {
+      // 单测 fake 未实现批注 API → 降级无批注（导出仍可用）。
+    }
+    final templateName = _templateName(entry?['template'] as String? ?? '');
+    final tags = <String>[
+      if (node['title'] != null && templateName.isNotEmpty) templateName,
+    ];
+    return (
+      node['title'] as String? ?? '',
+      meta,
+      annotations,
+      entry?['source'] as String? ?? '',
+      tags
+    );
+  }
+
+  /// 读书报告：精简版 / 完整版双选项（AI 仅限此入口；本仓无 AI 能力，
+  /// 纯本地按字段集裁剪生成）。
+  Future<void> _showReadingReportSheet({required int nodeId}) async {
+    final data = await _entryExportData(nodeId);
+    if (!mounted) return;
+    var style = ReadingReportStyle.brief;
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (context, setSheetState) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                const Text('生成读书报告',
+                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                RadioGroup<ReadingReportStyle>(
+                  groupValue: style,
+                  onChanged: (v) => setSheetState(() => style = v ?? style),
+                  child: Column(
+                    children: <Widget>[
+                      RadioListTile<ReadingReportStyle>(
+                        key: const Key('knowledge_report_brief'),
+                        value: ReadingReportStyle.brief,
+                        title: const Text('精简版'),
+                        subtitle: const Text('一句话核心 + 3~5 条要点'),
+                      ),
+                      RadioListTile<ReadingReportStyle>(
+                        key: const Key('knowledge_report_full'),
+                        value: ReadingReportStyle.full,
+                        title: const Text('完整版'),
+                        subtitle: const Text('原文摘录、个人批注、章节梳理'),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 8),
+                FilledButton.icon(
+                  key: const Key('knowledge_report_generate'),
+                  icon: const Icon(Icons.description_outlined),
+                  label: const Text('生成并保存'),
+                  onPressed: () async {
+                    final core = await _coreSummaryOf(nodeId);
+                    final text = KnowledgeExport.buildReadingReport(
+                      title: data.$1,
+                      coreSummary: core,
+                      source: data.$4,
+                      meta: data.$2,
+                      annotations: data.$3,
+                      style: style,
+                    );
+                    // sheetContext 属弹窗自身、pop 是同步操作；保存走下方
+                    // _saveKnowledgeText 内部 mounted 守卫，这里无需额外 guard。
+                    // ignore: use_build_context_synchronously
+                    Navigator.pop(sheetContext);
+                    await _saveKnowledgeText(
+                      '读书报告-${data.$1}.md',
+                      text,
+                    );
+                  },
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<String> _coreSummaryOf(int nodeId) async {
+    final detail = await widget.store.entryDetail(nodeId);
+    final entry = detail?['entry'] as Map<String, Object?>?;
+    return entry?['core_summary'] as String? ?? '';
+  }
+
+  /// 条目 Markdown 导出（可选附带批注，先走精简/完整选择简化为含批注开关）。
+  Future<void> _exportKnowledgeMarkdown({required int nodeId}) async {
+    final data = await _entryExportData(nodeId);
+    if (!mounted) return;
+    final core = await _coreSummaryOf(nodeId);
+    if (!mounted) return;
+    final includeAnnotations = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        key: const Key('knowledge_md_annotations_dialog'),
+        title: const Text('导出 Markdown'),
+        content: const Text('是否附带批注？批注独立存储，不修改原文。'),
+        actions: <Widget>[
+          TextButton(
+            key: const Key('knowledge_md_without_annotations'),
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('不带批注'),
+          ),
+          FilledButton(
+            key: const Key('knowledge_md_with_annotations'),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('附带批注'),
+          ),
+        ],
+      ),
+    );
+    if (includeAnnotations == null) return;
+    final text = KnowledgeExport.buildEntryMarkdown(
+      title: data.$1,
+      coreSummary: core,
+      source: data.$4,
+      tags: data.$5,
+      meta: data.$2,
+      annotations: data.$3,
+      includeAnnotations: includeAnnotations,
+    );
+    await _saveKnowledgeText('知识条目-${data.$1}.md', text);
+  }
+
+  /// 保存文本到设备（走系统保存面板；无 gateway 时提示不可用）。
+  Future<void> _saveKnowledgeText(String fileName, String text) async {
+    final gateway = widget.gateway;
+    if (gateway == null) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(_snack('未配置文件导出通道'));
+      return;
+    }
+    try {
+      final bytes = utf8.encode(text);
+      final saved = await gateway.saveBytesToDevice(fileName, bytes);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        _snack(saved == null ? '已取消导出' : '已保存：$fileName'),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(_snack('导出失败：$e'));
+    }
+  }
+
   /// 条目详情（按模板分行显示，空字段不占位不留空行）。
   Future<void> _openEntryDetail(int nodeId) async {
     final detail = await widget.store.entryDetail(nodeId);
@@ -866,62 +1102,172 @@ class _KnowledgePageState extends State<KnowledgePage>
     final meta = detail['meta'] as Map<String, String>? ?? const {};
     final template = entry?['template'] as String?;
     final learnedAt = entry?['learned_at'] as int?;
+    final title = node['title'] as String? ?? '';
+    final commentController = TextEditingController();
+
+    // V4.4.1（+40 P1-4/6）：评论区/批注独立表读取，时间倒序；
+    // 单测 fake store 未注入批注时降级空列表，不顶掉条目详情。
+    Future<List<Map<String, Object?>>> loadAnnotations() async {
+      try {
+        return await widget.store.annotationsOf(nodeId);
+      } catch (_) {
+        return const <Map<String, Object?>>[];
+      }
+    }
+
+    var annotations = await loadAnnotations();
+    if (!mounted) return;
 
     await showDialog<void>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(node['title'] as String? ?? ''),
-        content: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Wrap(
-                spacing: 8,
+      builder: (context) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          key: const Key('knowledge_detail_dialog'),
+          title: Text(title),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
-                  if (template != null)
-                    Chip(
-                      label: Text(_templateName(template),
-                          style: const TextStyle(fontSize: 12)),
-                      visualDensity: VisualDensity.compact,
-                    ),
-                  Chip(
-                    label: Text(
-                        _maturityLabel(node['maturity'] as int?),
-                        style: const TextStyle(fontSize: 12)),
-                    visualDensity: VisualDensity.compact,
+                  Wrap(
+                    spacing: 8,
+                    children: <Widget>[
+                      if (template != null)
+                        Chip(
+                          label: Text(_templateName(template),
+                              style: const TextStyle(fontSize: 12)),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                      Chip(
+                        label: Text(
+                            _maturityLabel(node['maturity'] as int?),
+                            style: const TextStyle(fontSize: 12)),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      if (learnedAt != null)
+                        Chip(
+                          label: Text(_dateLabel(learnedAt),
+                              style: const TextStyle(fontSize: 12)),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                    ],
                   ),
-                  if (learnedAt != null)
-                    Chip(
-                      label: Text(_dateLabel(learnedAt),
-                          style: const TextStyle(fontSize: 12)),
-                      visualDensity: VisualDensity.compact,
+                  const SizedBox(height: 8),
+                  ..._infoRows(_detailRows(entry, meta, template)),
+                  const Divider(height: 20),
+                  Row(
+                    children: <Widget>[
+                      const Text('批注 / 评论',
+                          style: TextStyle(fontWeight: FontWeight.bold)),
+                      const Spacer(),
+                      Text('${annotations.length} 条',
+                          style: const TextStyle(fontSize: 12, color: Colors.grey)),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  // 时间倒序展示（数据层已按 created_at DESC 排）。
+                  for (final a in annotations)
+                    ListTile(
+                      key: Key('knowledge_annotation_${a['id']}'),
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(a['content'] as String? ?? ''),
+                      subtitle: Text(
+                        _dateLabel((a['created_at'] as num?)?.toInt() ?? 0),
+                        style: const TextStyle(fontSize: 11),
+                      ),
+                      trailing: IconButton(
+                        key: Key('knowledge_annotation_delete_${a['id']}'),
+                        icon: const Icon(Icons.delete_outline, size: 18),
+                        tooltip: '删除批注',
+                        onPressed: () async {
+                          await widget.store.deleteAnnotation(a['id'] as int);
+                          annotations = await loadAnnotations();
+                          setDialogState(() {});
+                        },
+                      ),
                     ),
+                  const SizedBox(height: 6),
+                  TextField(
+                    key: const Key('knowledge_annotation_field'),
+                    controller: commentController,
+                    maxLines: 3,
+                    decoration: const InputDecoration(
+                      labelText: '追加批注（不修改原文）',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                    onChanged: (_) => setDialogState(() {}),
+                  ),
+                  if (longTextHint(commentController.text) != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        longTextHint(commentController.text)!,
+                        style: const TextStyle(fontSize: 12, color: Colors.orange),
+                      ),
+                    ),
+                  const SizedBox(height: 6),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: FilledButton.tonalIcon(
+                      key: const Key('knowledge_annotation_add'),
+                      icon: const Icon(Icons.add_comment_outlined, size: 18),
+                      label: const Text('添加批注'),
+                      onPressed: commentController.text.trim().isEmpty
+                          ? null
+                          : () async {
+                              final text = commentController.text;
+                              commentController.clear();
+                              await widget.store.addAnnotation(nodeId, text);
+                              annotations = await loadAnnotations();
+                              setDialogState(() {});
+                            },
+                    ),
+                  ),
                 ],
               ),
-              const SizedBox(height: 8),
-              ..._infoRows(_detailRows(entry, meta, template)),
-            ],
+            ),
           ),
+          actions: <Widget>[
+            TextButton.icon(
+              key: const Key('knowledge_detail_report'),
+              icon: const Icon(Icons.description_outlined, size: 18),
+              label: const Text('读书报告'),
+              onPressed: () {
+                Navigator.pop(dialogContext);
+                _showReadingReportSheet(nodeId: nodeId);
+              },
+            ),
+            TextButton.icon(
+              key: const Key('knowledge_detail_export_md'),
+              icon: const Icon(Icons.ios_share, size: 18),
+              label: const Text('导出 MD'),
+              onPressed: () {
+                Navigator.pop(dialogContext);
+                _exportKnowledgeMarkdown(nodeId: nodeId);
+              },
+            ),
+            TextButton(
+              key: const Key('knowledge_detail_edit'),
+              onPressed: () {
+                Navigator.pop(dialogContext);
+                _showEntryForm(
+                  topicId: node['parent_id'] as int,
+                  template: template,
+                  existingNodeId: nodeId,
+                );
+              },
+              child: const Text('编辑'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('关闭'),
+            ),
+          ],
         ),
-        actions: <Widget>[
-          TextButton(
-            key: const Key('knowledge_detail_edit'),
-            onPressed: () {
-              Navigator.pop(context);
-              _showEntryForm(
-                topicId: node['parent_id'] as int,
-                template: template,
-                existingNodeId: nodeId,
-              );
-            },
-            child: const Text('编辑'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('关闭'),
-          ),
-        ],
       ),
     );
   }

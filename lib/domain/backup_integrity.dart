@@ -147,6 +147,23 @@ class BackupIntegrity {
         issues.add('knowledge_entries[$i] 的 node_id=${r['node_id']} 指向不存在的节点');
       }
     }
+    // V4.4.1（+40）：批注表外键校验（悬空 node_id = 坏数据，不落盘）。
+    final annotationRows =
+        (backup['knowledge_annotations'] as List<Object?>? ?? const [])
+            .whereType<Map<Object?, Object?>>()
+            .map((r) => <String, Object?>{
+                  for (final e in r.entries) '${e.key}': e.value,
+                })
+            .toList();
+    for (var i = 0; i < annotationRows.length; i++) {
+      final r = annotationRows[i];
+      if (!nodeIds.contains(r['node_id'])) {
+        issues.add('knowledge_annotations[$i] 的 node_id=${r['node_id']} 指向不存在的节点');
+      }
+      if ((r['content'] as String? ?? '').trim().isEmpty) {
+        issues.add('knowledge_annotations[$i] 批注内容为空');
+      }
+    }
     return issues;
   }
 

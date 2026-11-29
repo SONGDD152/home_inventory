@@ -55,7 +55,9 @@ class KnowledgeDatabase {
   final String? _injectedPath;
 
   /// knowledge.db 专用 schema 版本（见类注释：分域版本号独立演进）。
-  static const int version = 14;
+  /// V4.4.1（+40）：v14→v15 新增 knowledge_annotations（批注/评论独立表，
+  /// 不碰原文；条目回顾评论与行内批注共用一张表一个口径）。
+  static const int version = 15;
 
   Database? _db;
   bool _writesBlocked = false;
@@ -122,6 +124,9 @@ class KnowledgeDatabase {
   static const String tableEntryTags = 'knowledge_entry_tags';
   static const String tableLinks = 'knowledge_links';
   static const String tableEntryMeta = 'knowledge_entry_meta';
+
+  /// V4.4.1（+40 P1-4/6）：批注/评论独立表——不修改 nodes/entries 原文。
+  static const String tableAnnotations = 'knowledge_annotations';
 
   // ---------- 建库 ----------
 
@@ -196,11 +201,31 @@ class KnowledgeDatabase {
         'CREATE INDEX idx_entries_node ON $tableEntries(node_id)');
     await db.execute(
         'CREATE INDEX idx_meta_node ON $tableEntryMeta(node_id)');
+    await _createAnnotationsTable(db);
+  }
+
+  Future<void> _createAnnotationsTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS $tableAnnotations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        node_id INTEGER NOT NULL,
+        content TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        is_deleted INTEGER NOT NULL DEFAULT 0,
+        deleted_at INTEGER
+      )
+    ''');
+    await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_annotations_node ON $tableAnnotations(node_id)');
   }
 
   Future<void> _onUpgrade(
       Database db, int oldVersion, int newVersion) async {
-    // knowledge.db 首版即 14，未来升版在这里补 CREATE TABLE IF NOT EXISTS。
+    // knowledge.db 首版即 14；v15 加批注表（幂等，老库升级与备份还原同源）。
+    if (oldVersion < 15 && newVersion >= 15) {
+      await _createAnnotationsTable(db);
+    }
   }
 
   // ---------- 种子（幂等；软删不复活） ----------
@@ -448,6 +473,107 @@ class KnowledgeDatabase {
       }
     }
     return const <Map<String, Object?>>[];
+  }
+
+  // ---------- 批注 / 评论（V4.4.1 +40 P1-4/6，独立表不碰原文） ----------
+
+  /// 追加一条批注（条目回顾评论区与行内批注共用）。返回新批注 id。
+  /// 内容仅做去空白校验，超长由 UI 提示（+39 口径：提示不截断）。
+  Future<int> addAnnotation(int nodeId, String content) async {
+    _guardWrite();
+    final text = content.trim();
+    if (text.isEmpty) throw ArgumentError.value(content, 'content', '批注不能为空');
+    final db = await open();
+    final now = DateTime.now().millisecondsSinceEpoch;
+    return db.insert(tableAnnotations, <String, Object?>{
+      'node_id': nodeId,
+      'content': text,
+      'created_at': now,
+      'updated_at': now,
+      'is_deleted': 0,
+    });
+  }
+
+  /// 按条目取批注，时间倒序（PM 口径），自动过滤软删行。
+  Future<List<Map<String, Object?>>> annotationsOf(int nodeId) async {
+    final db = await open();
+    return db.query(tableAnnotations,
+        where: 'node_id = ? AND is_deleted = 0',
+        whereArgs: <Object?>[nodeId],
+        orderBy: 'created_at DESC, id DESC');
+  }
+
+  /// 批量取批注条数（树视图行内角标用；key=node_id）。
+  Future<Map<int, int>> annotationCountsOf(List<int> nodeIds) async {
+    if (nodeIds.isEmpty) return const <int, int>{};
+    final db = await open();
+    final placeholders = List.filled(nodeIds.length, '?').join(', ');
+    final rows = await db.query(tableAnnotations,
+        columns: <String>[
+          'node_id',
+          'COUNT(*) AS cnt',
+        ],
+        where: 'node_id IN ($placeholders) AND is_deleted = 0',
+        whereArgs: nodeIds,
+        groupBy: 'node_id');
+    return <int, int>{
+      for (final row in rows)
+        row['node_id'] as int: (row['cnt'] as num?)?.toInt() ?? 0,
+    };
+  }
+
+  /// 编辑批注内容（不修改知识条目原文）。
+  Future<void> updateAnnotation(int annotationId, String content) async {
+    _guardWrite();
+    final text = content.trim();
+    if (text.isEmpty) throw ArgumentError.value(content, 'content', '批注不能为空');
+    final db = await open();
+    await db.update(
+      tableAnnotations,
+      <String, Object?>{'content': text, 'updated_at': DateTime.now().millisecondsSinceEpoch},
+      where: 'id = ? AND is_deleted = 0',
+      whereArgs: <Object?>[annotationId],
+    );
+  }
+
+  /// 软删批注（保留痕迹于本地备份，界面不再展示）。
+  Future<void> deleteAnnotation(int annotationId) async {
+    _guardWrite();
+    final db = await open();
+    final now = DateTime.now().millisecondsSinceEpoch;
+    await db.update(
+      tableAnnotations,
+      <String, Object?>{
+        'is_deleted': 1,
+        'deleted_at': now,
+        'updated_at': now,
+      },
+      where: 'id = ? AND is_deleted = 0',
+      whereArgs: <Object?>[annotationId],
+    );
+  }
+
+  /// V4.4.1（+40 P1-7）：按标签统计未删条目数（纯本地，JOIN 三表）。
+  /// 知识库标签本身没有独立写入口（+37 产品口径），本方法为将来标签
+  /// 落表后预留；当前表为空返回空 Map，数据概况页据此不显示该行。
+  Future<Map<String, int>> tagDistribution() async {
+    final db = await open();
+    final rows = await db.query('''
+      $tableTags t
+      JOIN $tableEntryTags et ON et.tag_id = t.id
+      JOIN $tableNodes n ON n.id = et.node_id
+    ''',
+        columns: <String>[
+          't.name AS name',
+          'COUNT(DISTINCT et.node_id) AS cnt',
+        ],
+        where: 't.is_deleted = 0 AND n.is_deleted = 0',
+        groupBy: 't.id, t.name',
+        orderBy: 'cnt DESC');
+    return <String, int>{
+      for (final row in rows)
+        row['name'] as String: (row['cnt'] as num?)?.toInt() ?? 0,
+    };
   }
 
   /// 报数口径：N 学科 / M 条目（全系统备份逐域报数与 UI 概览共用）。
@@ -744,6 +870,13 @@ class KnowledgeDatabase {
       where: 'node_id IN ($placeholders)',
       whereArgs: ids,
     );
+    // V4.4.1（+40）：批注随节点子树软删（独立表，JOIN 主表过滤口径同 links）。
+    await db.update(
+      tableAnnotations,
+      <String, Object?>{'is_deleted': 1, 'deleted_at': now, 'updated_at': now},
+      where: 'node_id IN ($placeholders) AND is_deleted = 0',
+      whereArgs: ids,
+    );
     return count;
   }
 
@@ -796,7 +929,7 @@ class KnowledgeDatabase {
 
   // ---------- 备份（+37 填实：六表全量行；FTS/派生列不备份，恢复后重建） ----------
 
-  /// 导出 knowledge 分区（六表全量行含软删，保证还原保真）。
+  /// 导出 knowledge 分区（六表 + v15 批注表，全量行含软删，保证还原保真）。
   /// **不导 search_text**——派生列恢复后由 [_rebuildSearchText] 全量重建
   /// （FTS/派生列是可重建的索引，不是真数据；台账 2026-11-28 留档）。
   Future<Map<String, Object?>> exportBackup() async {
@@ -812,6 +945,7 @@ class KnowledgeDatabase {
       tableEntryTags: await db.query(tableEntryTags, orderBy: 'id ASC'),
       tableLinks: await db.query(tableLinks, orderBy: 'id ASC'),
       tableEntryMeta: await db.query(tableEntryMeta, orderBy: 'id ASC'),
+      tableAnnotations: await db.query(tableAnnotations, orderBy: 'id ASC'),
     };
   }
 
@@ -848,8 +982,9 @@ class KnowledgeDatabase {
       await txn.delete(tableEntryTags);
       await txn.delete(tableLinks);
       await txn.delete(tableEntryMeta);
+      await txn.delete(tableAnnotations);
       for (final table in <String>[tableNodes, tableEntries, tableTags,
-        tableEntryTags, tableLinks, tableEntryMeta]) {
+        tableEntryTags, tableLinks, tableEntryMeta, tableAnnotations]) {
         for (final row in _rowsOf(data, table)) {
           final clean = <String, Object?>{...row}
             ..remove('search_text'); // 派生列不进库，恢复后重建。

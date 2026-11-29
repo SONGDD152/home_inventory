@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:sqflite/sqflite.dart';
 
+import '../data/backup_gateway.dart';
 import '../data/daily_report_service.dart';
 import '../data/domain.dart';
 import '../data/inventory_database.dart';
@@ -2137,10 +2138,47 @@ class _HomePageState extends State<HomePage> {
                 ],
               ),
             ),
-            // V3.5：抽屉按 currentModule 渲染子菜单——仓储为真实四项，
+            // V4.4.1（+40 P0-2）：概览页抽屉精简为 2 项——
+            // ① 数据概况（点击切到「数据管理」签并刷新同内容）
+            // ② 数据备份/恢复（统一入口，进去后按区操作）
+            // 单域形态（单测注入，无概览签）沿用这两个入口做兜底，
+            // 否则备份能力在单域形态下无处可达（红线：不减功能）。
+            if (_section == _TopSection.overview || !_multiDomain) ...<Widget>[
+              ListTile(
+                key: const Key('drawer_data_overview'),
+                leading: const Icon(Icons.insights_outlined),
+                title: const Text('数据概况'),
+                subtitle: const Text('刷新 / 进入数据管理收页'),
+                onTap: () {
+                  Navigator.of(context).pop();
+                  setState(() {
+                    _overviewTabSeed++;
+                    _overviewInitialTab = 2;
+                  });
+                },
+              ),
+              ListTile(
+                key: const Key('drawer_backup'),
+                leading: const Icon(Icons.backup_outlined),
+                title: const Text('数据备份/恢复'),
+                subtitle: const Text('全系统 / 分区备份恢复，按区操作'),
+                onTap: () async {
+                  Navigator.of(context).pop();
+                  await Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => _buildBackupRestorePage(),
+                    ),
+                  );
+                  // 恢复=清空重灌整本账（V4.1.7 铁律），返回后强制刷新。
+                  await _onBackupRestored();
+                },
+              ),
+            ],
+            // V3.5：抽屉按 currentModule 渲染子菜单——仓储为业务工具项，
             // 其余模块为「建设中」占位（不做假功能、不做弹窗式子菜单）。
-            // V4.0：概览页抽屉只留标题（概览与生活/工作同级，不摆业务入口）。
-            // V4.2.0：零模块域（知识系统）抽屉也只有标题——不摆业务入口。
+            // V4.4.1（+40 P0-3）：仓储侧栏撤「数据备份与恢复」「数据概况」
+            // 两项（统一由概览抽屉承载），保留语音记账/位置管理/物品明细/
+            // 借出管理/校准数量——独立业务工具，撤掉就没有入口。
             if (_section != _TopSection.overview && _hasModules) ...<Widget>[
               if (_currentModule.kind == ModuleKind.storage) ...<Widget>[
               ListTile(
@@ -2170,58 +2208,9 @@ class _HomePageState extends State<HomePage> {
                   _push(ItemListPage(repository: _execRepo, domain: _domain));
                 },
               ),
-              // V4.2.3（+36 终审边界）：抽屉只留「数据备份与恢复」一个
-              // 入口（上一版「数据管理」页入口撤掉，不再双入口）——点击
-              // 跳转概览「数据管理」签（数据导入导出唯一集散地）。
-              ListTile(
-                key: const Key('drawer_backup'),
-                leading: const Icon(Icons.backup_outlined),
-                title: const Text('数据备份与恢复'),
-                subtitle: const Text('全系统 / 分区备份恢复 / 导出'),
-                onTap: () async {
-                  Navigator.of(context).pop();
-                  if (widget.hub != null) {
-                    // 多域形态（真机）：跳概览「数据管理」签——唯一集散入口。
-                    // seed 自增换 key → OverviewPage 重建并定位第三签。
-                    setState(() {
-                      _overviewTabSeed++;
-                      _overviewInitialTab = 2;
-                    });
-                    if (_section != _TopSection.overview) {
-                      await _switchSection(_TopSection.overview);
-                    }
-                    return;
-                  }
-                  // 单域形态（单测注入）：无概览页，兜底 push 独立数据管理页。
-                  await Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => Scaffold(
-                        appBar: AppBar(title: const Text('数据管理')),
-                        body: DataManagementView(
-                          lifeRepository: _execRepo,
-                          // V4.1.7（演练打回）：恢复=清空重灌整本账，首页内存态
-                          // 全部陈旧，必须强制重建（概览/日程签/仓储页重读库）。
-                          onRestored: _onBackupRestored,
-                        ),
-                      ),
-                    ),
-                  );
-                  // 返回后兜底刷新（V4.1.7 同款链路，幂等）。
-                  await _onBackupRestored();
-                },
-              ),
-              // V4.4.0（+39 P2-6）：数据概况（本仓无独立设置页，抽屉即
-              // 唯一设置类入口；沿用 drawer_backup 的 push 模式）。
-              ListTile(
-                key: const Key('drawer_data_overview'),
-                leading: const Icon(Icons.insights_outlined),
-                title: const Text('数据概况'),
-                subtitle: const Text('物品 / 知识 / 本地备份占用'),
-                onTap: () {
-                  Navigator.of(context).pop();
-                  _push(DataOverviewPage(loadStats: _loadDataOverviewStats));
-                },
-              ),
+              // V4.4.1（+40 P0-3）：原「数据备份与恢复」「数据概况」
+              // 两个入口已上移到概览抽屉（统一承载），仓储侧栏只留
+              // 位置管理/物品明细/借出管理/校准数量等仓储工具项。
               // V3.7：借出管理（元宝决策③A，排最后；不动五模块底栏）。
               ListTile(
                 key: const Key('drawer_loans'),
@@ -2498,7 +2487,12 @@ class _HomePageState extends State<HomePage> {
         if (_domain == InventoryDomain.knowledge &&
             widget.knowledgeStore != null &&
             domainSupports(_domain, DomainCapability.knowledgeLibrary)) {
-          return KnowledgePage(store: widget.knowledgeStore!);
+          return KnowledgePage(
+            store: widget.knowledgeStore!,
+            // V4.4.1（+40 P2-8）：MD 导出/读书报告走系统保存面板；
+            // 同 daily_report_page 口径，用户点导出时才构造，不在 build 期。
+            gateway: SystemBackupGateway(),
+          );
         }
         return BuildingPlaceholderPage(
           label: _domain.label,
@@ -2554,32 +2548,49 @@ class _HomePageState extends State<HomePage> {
     var halfRipe = 0;
     var ripe = 0;
     var creativeEntries = 0;
+    // V4.4.1（+40 P1-7）：按学科/标签分布（纯本地，不联网）。
+    final subjectDistribution = <String, int>{};
+    final tagDistribution = <String, int>{};
     final store = widget.knowledgeStore;
     if (store != null) {
       for (final subject in await store.subjects()) {
-        final c = await store.fruitCountOf(subject['id'] as int);
+        final sid = subject['id'] as int;
+        final c = await store.fruitCountOf(sid);
         unripe += c['unripe'] ?? 0;
         halfRipe += c['half'] ?? 0;
         ripe += c['ripe'] ?? 0;
+        final total = c['total'] ?? 0;
+        if (total > 0) {
+          subjectDistribution[subject['title'] as String? ?? '未命名'] = total;
+        }
       }
       for (final topic in await store.creativeTopics()) {
         creativeEntries +=
             (await store.entriesOfTopic(topic['id'] as int)).length;
       }
+      tagDistribution.addAll(await store.tagDistribution());
     }
 
-    final archiver = BackupArchiver();
-    final backupCount = await archiver.archivedCount();
-    final backupBytes = await archiver.archivedSize();
-    final dbDir = await getDatabasesPath();
+    // V4.4.1（+40 P0-1）：本页现在内嵌在概览第三签，单测/降级环境可能
+    // 没有 path_provider 插件——文件统计失败时降级为 0，不顶掉整页数字。
+    var backupCount = 0;
+    var backupBytes = 0;
     final dbBytes = <String, int>{};
-    for (final name in <String>[
-      'home_inventory.db',
-      'work_inventory.db',
-      'knowledge.db',
-    ]) {
-      final file = File('$dbDir${Platform.pathSeparator}$name');
-      dbBytes[name] = file.existsSync() ? file.lengthSync() : 0;
+    try {
+      final archiver = BackupArchiver();
+      backupCount = await archiver.archivedCount();
+      backupBytes = await archiver.archivedSize();
+      final dbDir = await getDatabasesPath();
+      for (final name in <String>[
+        'home_inventory.db',
+        'work_inventory.db',
+        'knowledge.db',
+      ]) {
+        final file = File('$dbDir${Platform.pathSeparator}$name');
+        dbBytes[name] = file.existsSync() ? file.lengthSync() : 0;
+      }
+    } catch (_) {
+      // 无插件/无目录权限：文件类统计留 0，其余数字照常展示。
     }
 
     return DataOverviewStats(
@@ -2595,34 +2606,47 @@ class _HomePageState extends State<HomePage> {
       backupCount: backupCount,
       backupBytes: backupBytes,
       dbBytes: dbBytes,
+      subjectDistribution: subjectDistribution,
+      tagDistribution: tagDistribution,
     );
   }
 
-  /// 既有链路（BackupActions / FullSystemBackupPanel / 导出套件）。
-  Widget _buildDataManagementTab() {
+  /// V4.4.1（+40 P0-2）：「数据备份/恢复」统一入口页——
+  /// 抽屉第二项 push 此页，进去后按区操作（能力与 +37/+38/+39 一致）。
+  /// 既有链路（BackupActions / FullSystemBackupPanel / 导出套件）一行未改。
+  Widget _buildBackupRestorePage() {
     final hub = widget.hub;
-    if (hub != null) {
-      return DataManagementView(
-        lifeRepository: hub.life.repository,
-        workRepository: hub.work.repository,
-        onRestored: _onBackupRestored,
-        // 只收开放仓储能力的域（先能力过滤再碰 repository，壳实例教训沿用）。
-        // V4.3.1（+38 补丁二）：注入 knowledgeStore——+37 真机打回硬伤二的
-        // 根因就在这里：数据层的 knowledge 填实做了，组合根没接线，
-        // 全系统备份永远输出壳分区（「方法存在≠有人调用」V4.1.5 同款）。
-        knowledgeStore: widget.knowledgeStore,
-        fullSystem: FullSystemBackup(
-          repositories: _storageRepositories(),
-          knowledgeStore: widget.knowledgeStore,
-        ),
-      );
-    }
-    // 单域形态（单测注入）：只有生活区，无全系统区。
-    // 知识区按钮随 knowledgeStore 注入状态解锁（+38 补丁二）。
-    return DataManagementView(
-      lifeRepository: widget.repository,
-      onRestored: _onBackupRestored,
-      knowledgeStore: widget.knowledgeStore,
+    final view = hub != null
+        ? DataManagementView(
+            lifeRepository: hub.life.repository,
+            workRepository: hub.work.repository,
+            onRestored: _onBackupRestored,
+            // V4.3.1（+38 补丁二）：组合根注入 knowledgeStore（接线教训三现）。
+            knowledgeStore: widget.knowledgeStore,
+            fullSystem: FullSystemBackup(
+              repositories: _storageRepositories(),
+              knowledgeStore: widget.knowledgeStore,
+            ),
+          )
+        : DataManagementView(
+            // 单域形态（单测注入）：只有生活区，无全系统区。
+            lifeRepository: widget.repository,
+            onRestored: _onBackupRestored,
+            knowledgeStore: widget.knowledgeStore,
+          );
+    return Scaffold(
+      appBar: AppBar(title: const Text('数据备份/恢复')),
+      body: view,
+    );
+  }
+
+  /// V4.4.1（+40 P0-1）：概览第三签「数据管理」收页 = 数据概况页。
+  /// 整页只有家底数字（+39 同款），不放备份按钮、不铺操作区。
+  Widget _buildDataManagementTab() {
+    return DataOverviewPage(
+      key: const Key('data_management_overview_tab'),
+      loadStats: _loadDataOverviewStats,
+      embedded: true,
     );
   }
 

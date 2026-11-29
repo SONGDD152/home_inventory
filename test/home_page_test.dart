@@ -1336,8 +1336,9 @@ void main() {
     expect(find.text('语音记账'), findsOneWidget);
     expect(find.text('位置管理'), findsOneWidget);
     expect(find.text('物品明细'), findsOneWidget);
-    // V4.2.3（+36 终审）：抽屉改回「数据备份与恢复」单入口，跳概览数据管理签。
-    expect(find.text('数据备份与恢复'), findsOneWidget);
+    // V4.4.1（+40 P0-2/P0-3）：抽屉统一「数据备份/恢复」入口（原
+    // 「数据备份与恢复」「数据概况」两项合并），单域形态保留兜底。
+    expect(find.text('数据备份/恢复'), findsOneWidget);
   });
 
   testWidgets('抽屉：点「物品明细」进入明细页（底部操作区可见）', (tester) async {
@@ -1366,16 +1367,16 @@ void main() {
         reason: '空库显示空态引导');
   });
 
-  testWidgets('抽屉：点「数据备份与恢复」跳概览数据管理签', (tester) async {
+  testWidgets('抽屉：点「数据备份/恢复」进统一备份页（+40）', (tester) async {
     await pumpApp(tester);
     await tester.tap(find.byKey(const Key('open_drawer')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('drawer_backup')));
     await tester.pumpAndSettle();
 
-    // V4.2.3（+36 终审）：抽屉单入口 → 概览第三签（唯一集散入口）。
-    expect(find.text('数据管理'), findsOneWidget,
-        reason: '概览页签栏第三签可见');
+    // V4.4.1（+40 P0-2）：抽屉统一入口 push 独立备份页，按区操作。
+    expect(find.text('数据备份/恢复'), findsOneWidget,
+        reason: '独立备份页标题');
     expect(find.byKey(const Key('data_section_life')), findsOneWidget);
     expect(find.byKey(const Key('export_backup')), findsWidgets,
         reason: '生活区备份入口可达（多域时生活+工作各一份）');

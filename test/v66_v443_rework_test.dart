@@ -346,14 +346,21 @@ void main() {
       expect(src.contains('Icons.checkroom'), isTrue);
     });
 
-    test('⑬ UI锁③：录入五类平级直选（+44 改写：帽子入列、无二级子类）', () {
+    test('⑬ UI锁③：录入五类平级 + 衣服子类两级恢复（+47 改写：PM 拍板）', () {
       final src = codeOnly('lib/ui/wardrobe_page.dart');
-      // +44：两级大类 chips 已删（PM 口径「无二级子类」）。
+      // +44 曾按「无二级子类」删两级大类 chips（wardrobe_group_chips/
+      // _categoriesOfGroup 不回来）；+47 PM 拍板恢复的是「衣服大类下
+      // 的子类行」，不是旧两级大类模式。
       expect(src.contains("Key('wardrobe_group_chips')"), isFalse);
       expect(src.contains('_categoriesOfGroup'), isFalse);
       // 五类平级直选（wardrobe_category_chips 遍历 mainCategories）。
       expect(src.contains("Key('wardrobe_category_chips')"), isTrue);
       expect(src.contains('WardrobeCatalog.mainCategories'), isTrue);
+      // +47：衣服大类下子类 chips 行 + 保存落细类值 + 回填。
+      expect(src.contains("Key('wardrobe_subcategory_chips')"), isTrue);
+      expect(src.contains('WardrobeCatalog.clothesSubCategories'), isTrue);
+      expect(src.contains('isClothesSub(rawCategory)'), isTrue);
+      expect(src.contains('final String savedCategory'), isTrue);
       // 筛选同口径五类直选。
       expect(src.contains('_normCat'), isTrue);
       // 数据层白名单与映射层锁。
@@ -375,6 +382,22 @@ void main() {
       expect(src.contains('onLongPress: () async {'), isTrue);
       expect(src.contains('deleteOutfit(id)'), isTrue);
       expect(src.contains("Key('wardrobe_status_button_"), isTrue);
+    });
+
+    test('⑮ +47 锁：衣服子类恢复——目录层三保证（旧数据直显/聚合不受影响/五类不破坏）', () {
+      final catSrc = codeOnly('lib/domain/wardrobe_catalog.dart');
+      // 子类列表与显示名（chips 用，不带「衣服·」前缀）。
+      expect(catSrc.contains('clothesSubCategories'), isTrue);
+      expect(catSrc.contains("subCategoryLabels = _legacyLabels"), isTrue);
+      expect(catSrc.contains('isClothesSub'), isTrue);
+      // 归一不变：top/bottom/outer/dress/suit → clothes
+      //（筛选/概况/推荐聚合口径不受子类恢复影响）。
+      expect(catSrc.contains("'top': catClothes"), isTrue);
+      expect(catSrc.contains("'bottom': catClothes"), isTrue);
+      expect(catSrc.contains("'suit': catClothes"), isTrue);
+      // 五类主品类不动。
+      expect(catSrc.contains("catClothes: '衣服'"), isTrue);
+      expect(catSrc.contains("catHat: '帽子'"), isTrue);
     });
   });
 }

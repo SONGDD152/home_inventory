@@ -46,6 +46,21 @@ class WardrobeCatalog {
     'suit': '套装',
   };
 
+  /// V4.4.8（+47 PM 拍板恢复两级录入）：「衣服」大类下的子类列表
+  /// ——录入时选「衣服」后出现子类 chips；其它四类无子类；
+  /// 不选子类 = 普通「衣服」。落库值即这些细类值（旧数据从未迁移，
+  /// 恢复后旧记录自动显示回子类）。
+  static const List<String> clothesSubCategories = <String>[
+    'top', 'bottom', 'outer', 'dress', 'suit',
+  ];
+
+  /// 衣服子类显示名（录入 chips 用，不带「衣服·」前缀）。
+  static const Map<String, String> subCategoryLabels = _legacyLabels;
+
+  /// 是否为衣服子类（旧细类值）。
+  static bool isClothesSub(String category) =>
+      _legacyToMain.containsKey(category);
+
   /// 品类归一：旧细类 → 五类；五类值原样返回；未知值原样返回（不抛）。
   static String normalizeCategory(String category) =>
       _legacyToMain[category] ?? category;

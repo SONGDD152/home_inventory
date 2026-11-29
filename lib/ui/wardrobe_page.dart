@@ -551,11 +551,15 @@ class _WardrobePageState extends State<WardrobePage> {
     final nameC = TextEditingController(text: existing?['name'] as String? ?? '');
     final colorC = TextEditingController(text: existing?['color'] as String? ?? '');
     final styleC = TextEditingController(text: existing?['style'] as String? ?? '');
+    final rawCategory = existing?['category'] as String? ?? 'clothes';
     String category = existing != null
-        // +44：编辑旧数据回填归一为五类值（保存后旧细类值归一入库）。
-        ? WardrobeCatalog.normalizeCategory(
-            existing['category'] as String? ?? 'clothes')
+        // 归一为五类值（大类 chips 回填用）。
+        ? WardrobeCatalog.normalizeCategory(rawCategory)
         : WardrobeCatalog.catClothes;
+    // V4.4.8（+47 PM 拍板恢复两级录入）：旧细类值回填子类
+    //（数据从未迁移，恢复后旧记录自动显示回原子类）。
+    String? subCategory =
+        WardrobeCatalog.isClothesSub(rawCategory) ? rawCategory : null;
     String season = existing?['season'] as String? ?? 'all';
     String occasion = existing?['occasion'] as String? ?? 'daily';
     int? locationId = (existing?['location_id'] as num?)?.toInt();
@@ -614,7 +618,7 @@ class _WardrobePageState extends State<WardrobePage> {
                   decoration: const InputDecoration(labelText: '名称'),
                 ),
                 const SizedBox(height: 6),
-                // 品类**五类平级直选**（+44 返工③，PM 口径：无二级子类）。
+                // 品类**五类平级直选**（+44 返工③，帽子入列）。
                 Wrap(
                   key: const Key('wardrobe_category_chips'),
                   spacing: 6,
@@ -625,10 +629,37 @@ class _WardrobePageState extends State<WardrobePage> {
                             WardrobeCatalog.categoryLabels[c] ?? c,
                             style: const TextStyle(fontSize: 12)),
                         selected: category == c,
-                        onSelected: (_) => setSheetState(() => category = c),
+                        onSelected: (_) => setSheetState(() {
+                          category = c;
+                          // 切走衣服大类 → 子类清空。
+                          if (c != WardrobeCatalog.catClothes) {
+                            subCategory = null;
+                          }
+                        }),
                       ),
                   ],
                 ),
+                // V4.4.8（+47 PM 拍板恢复两级录入）：衣服大类下的子类
+                // （上装/下装/外套/连衣裙/套装）；其它四类无子类；
+                // 不选 = 普通「衣服」。
+                if (category == WardrobeCatalog.catClothes) ...<Widget>[
+                  const SizedBox(height: 6),
+                  Wrap(
+                    key: const Key('wardrobe_subcategory_chips'),
+                    spacing: 6,
+                    children: <Widget>[
+                      for (final s in WardrobeCatalog.clothesSubCategories)
+                        ChoiceChip(
+                          label: Text(
+                              WardrobeCatalog.subCategoryLabels[s] ?? s,
+                              style: const TextStyle(fontSize: 12)),
+                          selected: subCategory == s,
+                          onSelected: (_) => setSheetState(() =>
+                              subCategory = subCategory == s ? null : s),
+                        ),
+                    ],
+                  ),
+                ],
                 const SizedBox(height: 6),
                 // 季节。
                 Wrap(
@@ -714,10 +745,18 @@ class _WardrobePageState extends State<WardrobePage> {
                       key: const Key('wardrobe_save_button'),
                       onPressed: () async {
                         try {
+                          // V4.4.8（+47）：选了衣服子类 → 落细类值
+                          //（筛选/概况/推荐照旧归一聚合，不受影响）；
+                          // 不选子类 = 普通「衣服」。
+                          final String savedCategory =
+                              (category == WardrobeCatalog.catClothes &&
+                                      subCategory != null)
+                                  ? subCategory!
+                                  : category;
                           if (existing == null) {
                             await widget.store.addItem(
                               name: nameC.text,
-                              category: category,
+                              category: savedCategory,
                               season: season,
                               occasion: occasion,
                               color: colorC.text,
@@ -729,7 +768,7 @@ class _WardrobePageState extends State<WardrobePage> {
                             await widget.store.updateItem(
                               existing['id'] as int,
                               name: nameC.text,
-                              category: category,
+                              category: savedCategory,
                               season: season,
                               occasion: occasion,
                               color: colorC.text,

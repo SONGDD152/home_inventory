@@ -55,9 +55,10 @@ class WardrobeDatabase {
 
   // ---------- 品类/季节/场合/状态 常量（底层统一存） ----------
 
-  /// 品类细类：上装/下装/外套/连衣裙/鞋/包/配饰。
+  /// 品类细类：上装/下装/外套/连衣裙/**套装（+43 返工）**/鞋/包/配饰。
+  /// +43 口径：套装不是独立品类，是衣服大类下的子类，跟上装/下装并列。
   static const List<String> categories = <String>[
-    'top', 'bottom', 'outer', 'dress', 'shoes', 'bag', 'accessory',
+    'top', 'bottom', 'outer', 'dress', 'suit', 'shoes', 'bag', 'accessory',
   ];
 
   /// 季节：春/夏/秋/冬/四季通用。

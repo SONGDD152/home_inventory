@@ -17,11 +17,14 @@ class WardrobeCatalog {
   static const String groupAccessory = 'accessory';
 
   /// 品类细类 → 大类（推荐组合与文案映射都用它）。
+  /// +43 返工：'suit'（套装）归衣服大类——状态流转/催办/搭配/推荐
+  /// 与上装/下装同口径（PM 回执第三条）。
   static const Map<String, String> groupOfCategory = <String, String>{
     'top': groupClothes,
     'bottom': groupClothes,
     'outer': groupClothes,
     'dress': groupClothes,
+    'suit': groupClothes,
     'shoes': groupShoes,
     'bag': groupBag,
     'accessory': groupAccessory,
@@ -33,10 +36,21 @@ class WardrobeCatalog {
     'bottom': '下装',
     'outer': '外套',
     'dress': '连衣裙',
+    'suit': '套装',
     'shoes': '鞋',
     'bag': '包',
     'accessory': '配饰',
   };
+
+  /// 物品品类展示名（+43 返工）：套装显示「衣服·套装」（PM 验收口径
+  /// 「录入套装 → 显示衣服·套装」）；其余细类维持原名——鞋/包/配饰
+  /// 大类与细类同名，拼了会重复（鞋·鞋）。
+  static String displayLabel(String category) {
+    if (category == 'suit') {
+      return '${groupLabels[groupClothes]}·${categoryLabels['suit']}';
+    }
+    return categoryLabels[category] ?? category;
+  }
 
   /// 大类 → 展示名（回执四类）。
   static const Map<String, String> groupLabels = <String, String>{
@@ -159,10 +173,15 @@ class WardrobeRecommender {
     final tops = of('top');
     final bottoms = of('bottom');
     final dresses = of('dress');
+    // +43 返工：套装作为**一件衣服**参与推荐（单件主体，与连衣裙同款
+    // 处理）——两路候选合并后按「久未穿排前」统一排序，确定性可测。
+    final suits = of('suit');
     final outers = of('outer');
     final shoes = of('shoes');
     final bags = of('bag');
     final accessories = of('accessory');
+    final singleBodies = <Map<String, Object?>>[...dresses, ...suits]
+      ..sort(_byLeastWorn);
 
     final sets = <List<Map<String, Object?>>>[];
 
@@ -187,9 +206,10 @@ class WardrobeRecommender {
       sets.add(set);
     }
 
-    // 套型 B：连衣裙单件主体（上/下装不够凑套时补足 2 套）。
-    for (var d = 0; sets.length < maxSets && d < dresses.length; d++) {
-      final set = <Map<String, Object?>>[dresses[d]];
+    // 套型 B：单件主体（连衣裙/套装，+43：套装并入）——上/下装不够
+    // 凑套时补足 2 套。
+    for (var d = 0; sets.length < maxSets && d < singleBodies.length; d++) {
+      final set = <Map<String, Object?>>[singleBodies[d]];
       _fillAccessories(set, outers, shoes, bags, accessories, sets);
       sets.add(set);
     }

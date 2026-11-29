@@ -1,0 +1,355 @@
+// V4.4.4（+43 衣橱返工）专项测试——PM 真机验收三条返工。
+//
+// 三条：
+// ① 推荐穿搭带照片：推荐每件物品渲染照片（photo_path 随数据带出），
+//   没照片 Icon 占位兜底（不是纯文字）。
+// ② 条目可编辑：详情弹窗编辑入口，全字段可改；保存后列表/详情同步；
+//   编辑不碰状态字段（流转记录不丢）。
+// ③ 衣服子类新增「套装」：suit 归衣服大类（状态流转/搭配/推荐/催办
+//   与上装下装同口径）；录入两级品类（先大类后子类）；推荐时套装作为
+//   一件衣服参与筛选；概况页四类分布不变（衣服总数含套装）。
+//
+// 红线（三条共用）：纯本地不联网、独立库不进仓储、不自动生成/归类。
+// 范式（沿用 v65）：数据层真库 = sqflite ffi + 临时目录 + 纯 test()；
+// 推荐器/文案 = 纯函数直测；接线 = 源码级锁（剥行注释）。
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+import 'package:home_inventory/data/wardrobe_database.dart';
+import 'package:home_inventory/domain/backup_integrity.dart';
+import 'package:home_inventory/domain/wardrobe_catalog.dart';
+
+Directory _tmpDir() => Directory.systemTemp.createTempSync('v66_wardrobe_');
+
+WardrobeDatabase _newDb(Directory dir) => WardrobeDatabase(
+      injectedFactory: databaseFactoryFfi,
+      injectedPath:
+          '${dir.path}${Platform.pathSeparator}wardrobe_${dir.hashCode}.db',
+    );
+
+void main() {
+  setUpAll(() {
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfi;
+  });
+
+  group('V66-返工③：套装子类', () {
+    test('① suit 入品类白名单：addItem 成功 + 数据可查', () async {
+      final dir = _tmpDir();
+      final db = _newDb(dir);
+      final id = await db.addItem(
+          name: '灰色西装套装', category: 'suit', season: 'autumn', color: '灰色');
+      expect(id, greaterThan(0));
+      final it = await db.itemById(id);
+      expect(it?['category'], 'suit');
+      expect(it?['status'], WardrobeDatabase.statusClean);
+      // 状态流转与其他衣服同口径：转待洗 → care。
+      await db.setItemStatus(id, WardrobeDatabase.statusCare);
+      expect((await db.itemById(id))?['status'], WardrobeDatabase.statusCare);
+      await db.close();
+      dir.deleteSync(recursive: true);
+    });
+
+    test('② suit 归衣服大类：文案映射=待洗 + displayLabel=衣服·套装', () {
+      // 大类映射（状态流转/催办/概况聚合的统一地基）。
+      expect(WardrobeCatalog.groupOfCategory['suit'],
+          WardrobeCatalog.groupClothes);
+      // care 文案走衣服（待洗），不是待擦/待理/待护。
+      expect(WardrobeCatalog.statusLabel(
+          WardrobeDatabase.statusCare, 'suit'), '待洗');
+      // PM 验收口径：录入套装 → 显示「衣服·套装」。
+      expect(WardrobeCatalog.displayLabel('suit'), '衣服·套装');
+      // 其余细类显示不变（鞋/包/配饰大类=细类名，拼了会重复）。
+      expect(WardrobeCatalog.displayLabel('top'), '上装');
+      expect(WardrobeCatalog.displayLabel('shoes'), '鞋');
+      expect(WardrobeCatalog.displayLabel('bag'), '包');
+      // 催办文案同口径。
+      expect(WardrobeCatalog.careUrgeLabel(
+          name: '灰色西装套装', category: 'suit', waitDays: 4),
+          '灰色西装套装 · 待洗 · 第4天');
+    });
+
+    test('③ 推荐：套装作为一件衣服参与筛选（单件主体，与连衣裙同槽）', () {
+      Map<String, Object?> it(int id, String cat, {int? lastUsed}) =>
+          <String, Object?>{
+            'id': id,
+            'name': '物件$id',
+            'category': cat,
+            'season': 'autumn',
+            'occasion': 'daily',
+            'status': WardrobeDatabase.statusClean,
+            'last_used_at': lastUsed,
+            'created_at': id,
+            'photo_path': null,
+          };
+      // 只有套装也能凑出一套（单件主体），配鞋/包轮换。
+      final sets = WardrobeRecommender.recommend(<Map<String, Object?>>[
+        it(1, 'suit'), it(2, 'shoes'), it(3, 'bag'),
+      ]);
+      expect(sets.length, 1);
+      expect(sets.single.first['id'], 1);
+      expect(sets.single.first['category'], 'suit');
+      // 连衣裙与套装并存：两路单件主体都能出套（久未穿排前）。
+      final two = WardrobeRecommender.recommend(<Map<String, Object?>>[
+        it(1, 'dress', lastUsed: 100), it(2, 'suit'), it(3, 'shoes'),
+      ], maxSets: 3);
+      expect(two.length, 2);
+      // suit 无 last_used（从未穿过）排最前——确定性可测。
+      expect(two[0].first['category'], 'suit');
+      expect(two[1].first['category'], 'dress');
+      // 纯套装+上装：主体对走套型 A（套装不当主体消耗）。
+      final mixed = WardrobeRecommender.recommend(<Map<String, Object?>>[
+        it(1, 'top'), it(2, 'bottom'), it(3, 'suit'),
+      ]);
+      expect(mixed.length, 2);
+      expect(mixed[0].any((i) => i['category'] == 'top'), isTrue);
+      expect(mixed[1].first['category'], 'suit');
+    });
+
+    test('④ 概况聚合口径：suit 并入衣服总数（groupOfCategory 聚合验证）', () {
+      // 概况页 wardrobeByCategory 按 groupOfCategory 聚合（home_page 同款）：
+      // suit 计入衣服，四类分布键不变。
+      const byCategory = <String, int>{
+        'top': 2, 'suit': 1, 'shoes': 3, 'bag': 1, 'accessory': 4,
+      };
+      final byGroup = <String, int>{};
+      byCategory.forEach((cat, n) {
+        final g = WardrobeCatalog.groupOfCategory[cat];
+        if (g != null) byGroup[g] = (byGroup[g] ?? 0) + n;
+      });
+      expect(byGroup[WardrobeCatalog.groupClothes], 3); // 2 上装 + 1 套装。
+      expect(byGroup.keys.length, 4); // 衣服/鞋/包/配饰四类不变。
+      expect(byGroup[WardrobeCatalog.groupShoes], 3);
+      expect(byGroup[WardrobeCatalog.groupBag], 1);
+      expect(byGroup[WardrobeCatalog.groupAccessory], 4);
+    });
+  });
+
+  group('V66-返工②：条目编辑', () {
+    test('⑤ updateItem 全字段编辑生效；status/status_changed_at 不变（流转不丢）',
+        () async {
+      final dir = _tmpDir();
+      final db = _newDb(dir);
+      final id = await db.addItem(
+          name: '白衬衫', category: 'top', season: 'spring', color: '白色');
+      await db.setItemStatus(id, WardrobeDatabase.statusCare); // 流转一次。
+      final before = (await db.itemById(id))!;
+      final statusBefore = before['status'] as String;
+      final changedAtBefore = before['status_changed_at'] as int;
+
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      await db.updateItem(id,
+          name: '白衬衫（改名）',
+          category: 'top',
+          season: 'autumn',
+          color: '米白',
+          style: '通勤简约',
+          occasion: 'commute');
+
+      final after = (await db.itemById(id))!;
+      // 名称/季节/颜色/风格/场合全改。
+      expect(after['name'], '白衬衫（改名）');
+      expect(after['season'], 'autumn');
+      expect(after['color'], '米白');
+      expect(after['style'], '通勤简约');
+      expect(after['occasion'], 'commute');
+      // 流转记录不丢：状态与计时起点原样。
+      expect(after['status'], statusBefore);
+      expect(after['status_changed_at'], changedAtBefore);
+      // updated_at 前进（列表按它排序 → 保存后列表同步）。
+      expect(after['updated_at'] as int, greaterThan(before['updated_at'] as int));
+      await db.close();
+      dir.deleteSync(recursive: true);
+    }, timeout: const Timeout(Duration(seconds: 90)));
+
+    test('⑥ 编辑可改品类（含转套装）与照片路径；位置可改可清', () async {
+      final dir = _tmpDir();
+      final db = _newDb(dir);
+      final closet = await db.addLocation('主卧衣柜');
+      final shelf = await db.addLocation('第二层', parentId: closet);
+      final id = await db.addItem(
+          name: '针织开衫', category: 'top', season: 'autumn',
+          locationId: shelf);
+      // 品类转套装（编辑口径：品类可改）+ 照片更新 + 挪位置。
+      await db.updateItem(id,
+          name: '针织开衫',
+          category: 'suit',
+          season: 'autumn',
+          photoPath: 'w_123.jpg',
+          locationId: closet);
+      final it = (await db.itemById(id))!;
+      expect(it['category'], 'suit');
+      expect(it['photo_path'], 'w_123.jpg');
+      expect(it['location_id'], closet);
+      // 再编辑不传照片参数 → 不误清空？updateItem 口径：photoPath 必传，
+      // UI 表单从 existing 回填 photoName，所以这里验证回填契约——
+      // 不传（null）=清空照片（显式语义），位置 null=不指定（同显式）。
+      await db.updateItem(id,
+          name: '针织开衫', category: 'suit', season: 'autumn');
+      final cleared = (await db.itemById(id))!;
+      expect(cleared['photo_path'], isNull);
+      expect(cleared['location_id'], isNull);
+      await db.close();
+      dir.deleteSync(recursive: true);
+    }, timeout: const Timeout(Duration(seconds: 90)));
+
+    test('⑦ 编辑非法值仍拒：品类/季节白名单校验在 updateItem 同样生效', () async {
+      final dir = _tmpDir();
+      final db = _newDb(dir);
+      final id = await db.addItem(
+          name: '白衬衫', category: 'top', season: 'spring');
+      expect(() async => await db.updateItem(id,
+          name: 'x', category: 'suit_x', season: 'spring'),
+          throwsArgumentError);
+      expect(() async => await db.updateItem(id,
+          name: 'x', category: 'top', season: 'mid_autumn'),
+          throwsArgumentError);
+      expect(() async => await db.updateItem(id,
+          name: '  ', category: 'top', season: 'spring'),
+          throwsArgumentError);
+      await db.close();
+      dir.deleteSync(recursive: true);
+    });
+  });
+
+  group('V66-返工①：推荐/搭配带照片', () {
+    test('⑧ 推荐数据带 photo_path：真库查询行含照片字段（有照片值非空）', () async {
+      final dir = _tmpDir();
+      final db = _newDb(dir);
+      final withPhoto = await db.addItem(
+          name: '风衣', category: 'outer', season: 'autumn',
+          photoPath: 'w_456.jpg');
+      final noPhoto = await db.addItem(
+          name: '黑裤', category: 'bottom', season: 'autumn');
+      final rows = await db.items(
+          category: 'outer', season: 'autumn', status: WardrobeDatabase.statusClean);
+      expect(rows, hasLength(1));
+      // SELECT i.* 全字段——photo_path 随推荐候选数据带出（前端渲染照片）。
+      expect(rows.single['id'], withPhoto);
+      expect(rows.single['photo_path'], 'w_456.jpg');
+      // 无照片件 photo_path 为 null（前端走占位兜底）。
+      final rows2 = await db.items(
+          category: 'bottom', season: 'autumn', status: WardrobeDatabase.statusClean);
+      expect(rows2.single['photo_path'], isNull);
+      // 两件都能进推荐候选（干净+当季）。
+      final candidates = <Map<String, Object?>>[
+        ...rows,
+        ...rows2,
+      ];
+      final sets = WardrobeRecommender.recommend(candidates);
+      expect(sets.length, 1);
+      // 套内每件都带 photo_path 字段（有值或 null）——渲染接口成立。
+      for (final p in sets.single) {
+        expect(p.keys, contains('photo_path'));
+      }
+      expect(sets.single.any((p) => p['photo_path'] == 'w_456.jpg'), isTrue);
+      expect(noPhoto, greaterThan(0));
+      await db.close();
+      dir.deleteSync(recursive: true);
+    }, timeout: const Timeout(Duration(seconds: 90)));
+
+    test('⑨ 搭配明细 JOIN 行同样带 photo_path（照片渲染同口径）', () async {
+      final dir = _tmpDir();
+      final db = _newDb(dir);
+      final a = await db.addItem(
+          name: '白衬衫', category: 'top', season: 'all',
+          photoPath: 'w_789.jpg');
+      final b = await db.addItem(
+          name: '黑裤', category: 'bottom', season: 'all');
+      final outfitId = await db.addOutfit('通勤套', <int>[a, b]);
+      final pieces = await db.outfitItemsOf(outfitId);
+      expect(pieces, hasLength(2));
+      expect(pieces.firstWhere((p) => p['id'] == a)['photo_path'], 'w_789.jpg');
+      expect(pieces.firstWhere((p) => p['id'] == b)['photo_path'], isNull);
+      await db.close();
+      dir.deleteSync(recursive: true);
+    }, timeout: const Timeout(Duration(seconds: 90)));
+  });
+
+  group('V66-备份兼容（套装数据）', () {
+    test('⑩ suit 条目备份导出→完整性校验通过→恢复往返保真', () async {
+      final dir = _tmpDir();
+      final db = _newDb(dir);
+      final id = await db.addItem(
+          name: '灰色西装套装', category: 'suit', season: 'autumn');
+      final backup = await db.exportBackup();
+      expect(backup['kind'], 'wardrobe');
+      // 白名单加 suit 后完整性校验无品类异常。
+      final issues = BackupIntegrity.validateWardrobeBackup(backup);
+      expect(issues, isEmpty);
+      // 换库恢复 → 品类与软删状态保真。
+      final dir2 = _tmpDir();
+      final db2 = _newDb(dir2);
+      await db2.restoreBackup(backup);
+      final it = await db2.itemById(id);
+      expect(it?['category'], 'suit');
+      expect(it?['name'], '灰色西装套装');
+      await db.close();
+      await db2.close();
+      dir.deleteSync(recursive: true);
+      dir2.deleteSync(recursive: true);
+    }, timeout: const Timeout(Duration(seconds: 90)));
+  });
+
+  group('V66-接线与UI口径（源码级锁）', () {
+    // 剥行注释（v55/v65 范式）：防注释误伤断言。
+    String codeOnly(String path) => File(path)
+        .readAsLinesSync()
+        .where((l) => !l.trimLeft().startsWith('//'))
+        .join('\n');
+
+    test('⑪ UI锁①：详情弹窗编辑入口 + 点卡片进详情（编辑可点得到）', () {
+      final src = codeOnly('lib/ui/wardrobe_page.dart');
+      // 详情弹窗存在且有编辑按钮。
+      expect(src.contains('_showItemDetail'), isTrue);
+      expect(src.contains("onTap: () => _showItemDetail(it)"), isTrue);
+      expect(src.contains("Key('wardrobe_detail_edit_"), isTrue);
+      // 编辑按钮打开既有表单（复用编辑逻辑，不另起炉灶）。
+      expect(src.contains('Navigator.pop(sheetContext);'), isTrue);
+      expect(src.contains('_showItemForm(it);'), isTrue);
+    });
+
+    test('⑫ UI锁②：推荐/搭配逐件照片渲染（Image.file + 占位兜底）', () {
+      final src = codeOnly('lib/ui/wardrobe_page.dart');
+      // 单件行渲染器存在且被推荐卡与搭配卡共用。
+      expect(src.contains('Widget _pieceRow'), isTrue);
+      expect(src.contains('for (final p in set) _pieceRow(p)'), isTrue);
+      expect(src.contains('for (final p in pieces) _pieceRow(p)'), isTrue);
+      // 有照片 Image.file，无照片 Icon 占位（不是纯文字）。
+      expect(src.contains('Image.file(photo'), isTrue);
+      expect(src.contains('Icons.checkroom'), isTrue);
+    });
+
+    test('⑬ UI锁③：录入两级品类（先大类后子类）+ 衣服子类含套装', () {
+      final src = codeOnly('lib/ui/wardrobe_page.dart');
+      // 大类 chips 先选（衣服/鞋/包/配饰）。
+      expect(src.contains("Key('wardrobe_group_chips')"), isTrue);
+      expect(src.contains('WardrobeCatalog.groupLabels[g] ?? g'), isTrue);
+      // 切大类时子类不合法自动落第一个子类。
+      expect(src.contains('if (!subs.contains(category))'), isTrue);
+      // 衣服大类细类集合含 suit（筛选与表单同源）。
+      expect(src.contains("'top', 'bottom', 'outer', 'dress', 'suit'"), isTrue);
+      // 数据层白名单与映射层锁。
+      final dbSrc = codeOnly('lib/data/wardrobe_database.dart');
+      expect(dbSrc.contains("'top', 'bottom', 'outer', 'dress', 'suit', "
+          "'shoes', 'bag', 'accessory',"), isTrue);
+      final catSrc = codeOnly('lib/domain/wardrobe_catalog.dart');
+      expect(catSrc.contains("'suit': groupClothes"), isTrue);
+      expect(catSrc.contains("'suit': '套装'"), isTrue);
+      expect(catSrc.contains('displayLabel'), isTrue);
+      // 推荐器套装并入单件主体。
+      expect(catSrc.contains('singleBodies'), isTrue);
+      expect(catSrc.contains('...dresses, ...suits'), isTrue);
+    });
+
+    test('⑭ 旧交互不丢：长按删物品/长按删搭配/改状态菜单保留', () {
+      final src = codeOnly('lib/ui/wardrobe_page.dart');
+      expect(src.contains('onLongPress: () => _confirmDeleteItem(it)'), isTrue);
+      expect(src.contains('onLongPress: () async {'), isTrue);
+      expect(src.contains('deleteOutfit(id)'), isTrue);
+      expect(src.contains("Key('wardrobe_status_button_"), isTrue);
+    });
+  });
+}

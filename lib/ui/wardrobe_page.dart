@@ -117,11 +117,11 @@ class _WardrobePageState extends State<WardrobePage> {
 
   // ---------- 物品签 ----------
 
-  /// 大类 → 细类集合（衣服 = 上装/下装/外套/连衣裙）。
+  /// 大类 → 细类集合（衣服 = 上装/下装/外套/连衣裙/套装（+43））。
   List<String> _categoriesOfGroup(String group) {
     switch (group) {
       case WardrobeCatalog.groupClothes:
-        return const <String>['top', 'bottom', 'outer', 'dress'];
+        return const <String>['top', 'bottom', 'outer', 'dress', 'suit'];
       case WardrobeCatalog.groupShoes:
         return const <String>['shoes'];
       case WardrobeCatalog.groupBag:
@@ -354,12 +354,14 @@ class _WardrobePageState extends State<WardrobePage> {
           return const Icon(Icons.checkroom, color: Colors.grey);
         }),
         onLongPress: () => _confirmDeleteItem(it),
+        // +43 返工②：点卡片进详情（此前只能删除不能编辑——PM 验收口径）。
+        onTap: () => _showItemDetail(it),
         title: Text(
           '${it['name']}',
           style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
         ),
         subtitle: Text(
-          '${WardrobeCatalog.categoryLabels[category] ?? category}'
+          '${WardrobeCatalog.displayLabel(category)}'
           ' · ${WardrobeCatalog.seasonLabels[it['season']] ?? it['season']}'
           ' · ${WardrobeCatalog.occasionLabels[it['occasion']] ?? it['occasion']}'
           '${(it['color'] as String).isEmpty ? '' : ' · ${it['color']}'}'
@@ -448,6 +450,114 @@ class _WardrobePageState extends State<WardrobePage> {
     await _reload();
   }
 
+  // ---------- 详情弹窗（+43 返工②：编辑入口） ----------
+
+  /// 详情弹窗：全字段展示 +「编辑」入口。编辑保存后列表同步（_reload）；
+  /// 编辑只改基础字段不碰状态（updateItem 不写 status/status_changed_at），
+  /// **流转记录不丢**（PM 验收口径）。
+  Future<void> _showItemDetail(Map<String, Object?> it) async {
+    final id = it['id'] as int;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final category = it['category'] as String;
+    final photo = _photoFile(it['photo_path'] as String?);
+    final hasPhoto = photo != null && photo.existsSync();
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheetContext) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text('物品详情',
+                  style: const TextStyle(
+                      fontSize: 16, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 10),
+              Center(
+                child: hasPhoto
+                    ? ClipRRect(
+                        borderRadius: BorderRadius.circular(8),
+                        child: Image.file(photo,
+                            width: 120, height: 120, fit: BoxFit.cover),
+                      )
+                    : Container(
+                        width: 120,
+                        height: 120,
+                        decoration: BoxDecoration(
+                          border: Border.all(color: Colors.grey),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: const Icon(Icons.checkroom,
+                            size: 40, color: Colors.grey),
+                      ),
+              ),
+              const SizedBox(height: 10),
+              _detailRow('名称', '${it['name']}'),
+              _detailRow('品类', WardrobeCatalog.displayLabel(category)),
+              _detailRow('季节',
+                  WardrobeCatalog.seasonLabels[it['season']] ?? '${it['season']}'),
+              _detailRow('场合',
+                  WardrobeCatalog.occasionLabels[it['occasion']] ??
+                      '${it['occasion']}'),
+              if ((it['color'] as String).isNotEmpty)
+                _detailRow('颜色', '${it['color']}'),
+              if ((it['style'] as String).isNotEmpty)
+                _detailRow('风格', '${it['style']}'),
+              _detailRow(
+                  '状态', WardrobeCatalog.statusLabel(it['status'] as String, category)),
+              _detailRow('最近使用',
+                  WardrobeCatalog.unusedLabel(
+                      (it['last_used_at'] as num?)?.toInt(),
+                      (it['created_at'] as num?)?.toInt() ?? 0,
+                      nowMs: nowMs)),
+              const SizedBox(height: 12),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: <Widget>[
+                  TextButton(
+                    onPressed: () => Navigator.pop(sheetContext),
+                    child: const Text('关闭'),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton.icon(
+                    key: Key('wardrobe_detail_edit_$id'),
+                    icon: const Icon(Icons.edit, size: 16),
+                    label: const Text('编辑'),
+                    onPressed: () {
+                      Navigator.pop(sheetContext);
+                      _showItemForm(it);
+                    },
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _detailRow(String label, String value) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 3),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            SizedBox(
+              width: 64,
+              child: Text(label,
+                  style: const TextStyle(
+                      fontSize: 13, color: Colors.grey)),
+            ),
+            Expanded(
+              child: Text(value,
+                  style: const TextStyle(fontSize: 14)),
+            ),
+          ],
+        ),
+      );
+
   // ---------- 添加/编辑表单 ----------
 
   Future<void> _showItemForm([Map<String, Object?>? existing]) async {
@@ -455,6 +565,13 @@ class _WardrobePageState extends State<WardrobePage> {
     final colorC = TextEditingController(text: existing?['color'] as String? ?? '');
     final styleC = TextEditingController(text: existing?['style'] as String? ?? '');
     String category = existing?['category'] as String? ?? 'top';
+    // +43 返工③：两级品类——先选大类（衣服/鞋/包/配饰），再选子类；
+    // 编辑回填时按旧细类反推所属大类。切换大类时旧子类不合法则自动落到
+    // 该大类第一个子类（不做隐式魔法，只做「选择器一致性」）。
+    String group = existing != null
+        ? (WardrobeCatalog.groupOfCategory[existing['category'] as String?]
+                ?? WardrobeCatalog.groupClothes)
+        : WardrobeCatalog.groupClothes;
     String season = existing?['season'] as String? ?? 'all';
     String occasion = existing?['occasion'] as String? ?? 'daily';
     int? locationId = (existing?['location_id'] as num?)?.toInt();
@@ -513,12 +630,40 @@ class _WardrobePageState extends State<WardrobePage> {
                   decoration: const InputDecoration(labelText: '名称'),
                 ),
                 const SizedBox(height: 6),
-                // 品类（细类直选：上装/下装/外套/连衣裙/鞋/包/配饰）。
+                // 品类两级（+43 返工③）：先大类，再子类（PM 口径
+                // 「录入衣服时先选品类衣服，再选子类」）。
+                Wrap(
+                  key: const Key('wardrobe_group_chips'),
+                  spacing: 6,
+                  children: <Widget>[
+                    for (final g in <String>[
+                      WardrobeCatalog.groupClothes,
+                      WardrobeCatalog.groupShoes,
+                      WardrobeCatalog.groupBag,
+                      WardrobeCatalog.groupAccessory,
+                    ])
+                      ChoiceChip(
+                        label: Text(
+                            WardrobeCatalog.groupLabels[g] ?? g,
+                            style: const TextStyle(fontSize: 12)),
+                        selected: group == g,
+                        onSelected: (_) => setSheetState(() {
+                          group = g;
+                          final subs = _categoriesOfGroup(g);
+                          if (!subs.contains(category)) {
+                            category = subs.first;
+                          }
+                        }),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                // 子类（衣服=上装/下装/外套/连衣裙/**套装**）。
                 Wrap(
                   key: const Key('wardrobe_category_chips'),
                   spacing: 6,
                   children: <Widget>[
-                    for (final c in WardrobeDatabase.categories)
+                    for (final c in _categoriesOfGroup(group))
                       ChoiceChip(
                         label: Text(
                             WardrobeCatalog.categoryLabels[c] ?? c,
@@ -792,32 +937,50 @@ class _WardrobePageState extends State<WardrobePage> {
       future: widget.store.outfitItemsOf(id),
       builder: (context, snap) {
         final pieces = snap.data ?? const <Map<String, Object?>>[];
-        final names = pieces
-            .map((p) =>
-                '${p['name']}(${WardrobeCatalog.categoryLabels[p['category']] ?? ''})')
-            .join(' + ');
         return Card(
           key: Key('wardrobe_outfit_card_$id'),
           margin: const EdgeInsets.symmetric(vertical: 4),
-          child: ListTile(
+          // 长按删除搭配（原 +42 交互保留，+43 改版不丢）。
+          child: GestureDetector(
             onLongPress: () async {
               await widget.store.deleteOutfit(id);
               await _reload();
             },
-            title: Text('${outfit['name']}',
-                style: const TextStyle(fontWeight: FontWeight.w600)),
-            subtitle: Text(
-              names.isEmpty ? '明细加载中…' : names,
-              style: const TextStyle(fontSize: 12),
-            ),
-            trailing: FilledButton.tonal(
-              key: Key('wardrobe_outfit_wear_$id'),
-              onPressed: pieces.isEmpty ? null : () => _wearOutfit(id, pieces),
-              child: const Text('今天穿这套', style: TextStyle(fontSize: 12)),
+            child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: <Widget>[
+                    Expanded(
+                      child: Text('${outfit['name']}',
+                          style: const TextStyle(
+                              fontWeight: FontWeight.w600)),
+                    ),
+                    FilledButton.tonal(
+                      key: Key('wardrobe_outfit_wear_$id'),
+                      onPressed: pieces.isEmpty
+                          ? null
+                          : () => _wearOutfit(id, pieces),
+                      child: const Text('今天穿这套',
+                          style: TextStyle(fontSize: 12)),
+                    ),
+                  ],
+                ),
+                // 明细逐件带照片（+43 返工①：与推荐卡同一渲染口径）。
+                if (pieces.isEmpty)
+                  const Text('明细加载中…',
+                      style: TextStyle(fontSize: 12, color: Colors.grey))
+                else
+                  for (final p in pieces) _pieceRow(p),
+              ],
             ),
           ),
-        );
-      },
+        ),
+      );
+    },
     );
   }
 
@@ -890,7 +1053,7 @@ class _WardrobePageState extends State<WardrobePage> {
                           dense: true,
                           value: selected.contains(it['id']),
                           title: Text('${it['name']}'
-                              '（${WardrobeCatalog.categoryLabels[it['category']] ?? ''}）'),
+                              '（${WardrobeCatalog.displayLabel(it['category'] as String)}）'),
                           onChanged: (v) => setSheetState(() {
                             final id = it['id'] as int;
                             v == true
@@ -1049,22 +1212,67 @@ class _WardrobePageState extends State<WardrobePage> {
     });
   }
 
+  /// 单件物品行（+43 返工①）：照片缩略图 + 名称/品类——有照片显示
+  /// Image.file，没照片 Icon 占位兜底（PM 口径「不是纯文字」）。
+  Widget _pieceRow(Map<String, Object?> piece, {double size = 40}) {
+    final photo = _photoFile(piece['photo_path'] as String?);
+    final hasPhoto = photo != null && photo.existsSync();
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        children: <Widget>[
+          ClipRRect(
+            borderRadius: BorderRadius.circular(6),
+            child: hasPhoto
+                ? Image.file(photo, width: size, height: size,
+                    fit: BoxFit.cover,
+                    key: Key('wardrobe_photo_img_${piece['id']}'))
+                : Container(
+                    width: size,
+                    height: size,
+                    color: Colors.grey.withAlpha(40),
+                    child: Icon(Icons.checkroom,
+                        size: size * 0.5, color: Colors.grey),
+                  ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              '${piece['name']}'
+              '（${WardrobeCatalog.displayLabel(piece['category'] as String)}）',
+              style: const TextStyle(fontSize: 13),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _recSetCard(int index, List<Map<String, Object?>> set) {
-    final names = set
-        .map((p) =>
-            '${p['name']}(${WardrobeCatalog.categoryLabels[p['category']] ?? ''})')
-        .join(' + ');
     return Card(
       key: Key('wardrobe_rec_set_$index'),
       margin: const EdgeInsets.symmetric(vertical: 4),
-      child: ListTile(
-        title: Text('第 ${index + 1} 套',
-            style: const TextStyle(fontWeight: FontWeight.w600)),
-        subtitle: Text(names, style: const TextStyle(fontSize: 12)),
-        trailing: FilledButton.tonal(
-          key: Key('wardrobe_rec_wear_$index'),
-          onPressed: () => _wearOutfit(-1, set),
-          child: const Text('今天穿这套', style: TextStyle(fontSize: 12)),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: <Widget>[
+                Text('第 ${index + 1} 套',
+                    style: const TextStyle(
+                        fontWeight: FontWeight.w600, fontSize: 14)),
+                FilledButton.tonal(
+                  key: Key('wardrobe_rec_wear_$index'),
+                  onPressed: () => _wearOutfit(-1, set),
+                  child: const Text('今天穿这套', style: TextStyle(fontSize: 12)),
+                ),
+              ],
+            ),
+            // 每件物品带照片（+43 返工①：photo_path 已随推荐数据带出）。
+            for (final p in set) _pieceRow(p),
+          ],
         ),
       ),
     );

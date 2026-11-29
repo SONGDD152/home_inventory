@@ -12,6 +12,20 @@ enum ReadingReportStyle { brief, full }
 class KnowledgeExport {
   KnowledgeExport._();
 
+  /// V4.4.2（+41 P1-1）：回顾序号标签（「第 N 次回顾 · 日期」）。
+  ///
+  /// 回顾记录按时间**倒序**展示（最新在前），第 [index] 条（0-based）对应
+  /// 时间正序的第 `count - index` 次回顾。[count] 为**未软删**的活跃记录数
+  /// （进回收站的回顾不占用序号）。纯展示层编号，不落库。
+  static String reviewLabel({
+    required int index,
+    required int count,
+    required String date,
+  }) {
+    final nth = count - index;
+    return nth > 0 ? '第 $nth 次回顾 · $date' : date;
+  }
+
   /// 生成读书报告文本。
   ///
   /// [meta] = 模板字段键值对（章节梳理等从 meta 取）；

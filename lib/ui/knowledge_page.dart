@@ -9,6 +9,26 @@ import '../data/knowledge_database.dart';
 import '../domain/knowledge_export.dart';
 import 'text_length_hint.dart';
 
+/// V4.4.2（+41 P2-2）：跨域引用候选（只读快照，不写对方库）。
+/// [domain] = life/work；[kind] = item/reminder；[targetId] = 对方库行 id；
+/// [title] = 名称快照（存进 knowledge_refs.ref_title，不改被引用条目原文）。
+class RefCandidate {
+  const RefCandidate({
+    required this.domain,
+    required this.kind,
+    required this.targetId,
+    required this.title,
+  });
+
+  final String domain;
+  final String kind;
+  final int targetId;
+  final String title;
+}
+
+/// 引用候选源回调（组合根从生活/工作域只读装配；null = 本版无候选源）。
+typedef RefCandidatesLoader = Future<List<RefCandidate>> Function();
+
 /// V4.3（+37 知识库功能）：知识系统页（顶栏第四栏的主体）。
 ///
 /// PM 终审版（构想简报 + 开工回执七点）锁死口径：
@@ -30,13 +50,21 @@ import 'text_length_hint.dart';
 /// 不做清单：不自动算成熟度、不自动生成一句话核心、不跨域混写
 ///（知识只写 knowledge.db）、不进顶栏/底栏之外的任何栏位。
 class KnowledgePage extends StatefulWidget {
-  const KnowledgePage({super.key, required this.store, this.gateway});
+  const KnowledgePage({
+    super.key,
+    required this.store,
+    this.gateway,
+    this.refCandidatesLoader,
+  });
 
   /// 知识库读写口（组合根注入；本页不持仓储、不碰 life/work）。
   final KnowledgeDatabase store;
 
   /// V4.4.1（+40）：系统分享/保存网关；null = 导出入口不可用（单测形态）。
   final BackupGateway? gateway;
+
+  /// V4.4.2（+41 P2-2）：跨域引用候选源（只读；null = 无源时引用区只展示不添加）。
+  final RefCandidatesLoader? refCandidatesLoader;
 
   @override
   State<KnowledgePage> createState() => _KnowledgePageState();
@@ -104,12 +132,27 @@ class _KnowledgePageState extends State<KnowledgePage>
 
   // ---------- 通用小组件 ----------
 
-  Widget _emptyHint(String text) => Padding(
+  Widget _emptyHint(String text, {String? actionLabel, VoidCallback? onAction}) =>
+      Padding(
         padding: const EdgeInsets.all(24),
         child: Center(
-          child: Text(text,
-              textAlign: TextAlign.center,
-              style: const TextStyle(color: Colors.grey)),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Text(text,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Colors.grey)),
+              if (actionLabel != null && onAction != null)
+                const SizedBox(height: 12),
+              if (actionLabel != null && onAction != null)
+                FilledButton.tonalIcon(
+                  key: const Key('knowledge_empty_action'),
+                  icon: const Icon(Icons.add, size: 16),
+                  label: Text(actionLabel),
+                  onPressed: onAction,
+                ),
+            ],
+          ),
         ),
       );
 
@@ -234,7 +277,13 @@ class _KnowledgePageState extends State<KnowledgePage>
   Widget _buildSubjectTree() {
     final subjects = _subjects ?? const <Map<String, Object?>>[];
     if (subjects.isEmpty) {
-      return _emptyHint('还没在这棵树上结果，去添加第一条。');
+      // V4.4.2（+41 P2-1）：空状态带操作按钮——刷新后若已从回收站恢复
+      // 立即见到数据，不留无出路的空白页。
+      return _emptyHint(
+        '还没在这棵树上结果。若误删可到回收站恢复，或点下方刷新。',
+        actionLabel: '刷新',
+        onAction: _reload,
+      );
     }
     // V4.4.0（+39 P1-3）：滚动到底再放一批（每主题 50 → 100 → 150…）。
     return NotificationListener<ScrollNotification>(
@@ -1089,6 +1138,109 @@ class _KnowledgePageState extends State<KnowledgePage>
     }
   }
 
+  /// V4.4.2（+41 P2-2）：选一个域内条目作为引用目标，返回 nodeId；
+  /// 取消返回 null。只遍历 knowledge.db 的学科→主题→条目，不碰 life/work。
+  Future<int?> _pickEntryToLink(BuildContext context) async {
+    final candidates = <Map<String, Object?>>[];
+    for (final subject in await widget.store.subjects()) {
+      for (final topic in await widget.store.childrenOf(subject['id'] as int)) {
+        for (final entry
+            in await widget.store.entriesOfTopic(topic['id'] as int)) {
+          candidates.add(entry);
+        }
+      }
+    }
+    if (!context.mounted) return null;
+    return showDialog<int>(
+      context: context,
+      builder: (context) => AlertDialog(
+        key: const Key('knowledge_link_pick_dialog'),
+        title: const Text('关联到哪个条目？'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: candidates.isEmpty
+              ? const Text('还没有可关联的条目。',
+                  style: TextStyle(fontSize: 13, color: Colors.grey))
+              : ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: candidates.length,
+                  itemBuilder: (context, i) => ListTile(
+                    key: Key('knowledge_link_pick_${candidates[i]['id']}'),
+                    dense: true,
+                    title: Text(candidates[i]['title'] as String? ?? '',
+                        style: const TextStyle(fontSize: 13)),
+                    onTap: () => Navigator.pop(context, candidates[i]['id'] as int),
+                  ),
+                ),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('取消'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// V4.4.2（+41 P2-2）：只读选一个生活/工作域的物品或日程作为引用目标。
+  /// 候选由组合根注入（本页不持 life/work 仓储），不写对方库。
+  Future<RefCandidate?> _pickRefCandidate(BuildContext context) async {
+    final loader = widget.refCandidatesLoader;
+    if (loader == null) return null;
+    List<RefCandidate> candidates;
+    try {
+      candidates = await loader();
+    } catch (_) {
+      candidates = const <RefCandidate>[];
+    }
+    if (!context.mounted) return null;
+    return showDialog<RefCandidate>(
+      context: context,
+      builder: (context) => AlertDialog(
+        key: const Key('knowledge_ref_pick_dialog'),
+        title: const Text('引用哪个物品/日程？'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: candidates.isEmpty
+              ? const Text('还没有可引用的物品/日程。',
+                  style: TextStyle(fontSize: 13, color: Colors.grey))
+              : ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: candidates.length,
+                  itemBuilder: (context, i) {
+                    final c = candidates[i];
+                    return ListTile(
+                      key: Key('knowledge_ref_pick_${c.domain}_${c.kind}_${c.targetId}'),
+                      dense: true,
+                      title: Text(
+                        '${_refKindLabel(c.kind)}${c.title}',
+                        style: const TextStyle(fontSize: 13),
+                      ),
+                      subtitle: Text(c.domain == 'life' ? '生活区' : '工作区',
+                          style: const TextStyle(fontSize: 11)),
+                      onTap: () => Navigator.pop(context, c),
+                    );
+                  },
+                ),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('取消'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 引用目标类型文案（「引用自：物品XXX / 日程XXX」口径）。
+  static String _refKindLabel(String kind) {
+    if (kind == 'reminder') return '日程';
+    if (kind == 'item') return '物品';
+    return '';
+  }
+
   /// 条目详情（按模板分行显示，空字段不占位不留空行）。
   Future<void> _openEntryDetail(int nodeId) async {
     final detail = await widget.store.entryDetail(nodeId);
@@ -1104,6 +1256,10 @@ class _KnowledgePageState extends State<KnowledgePage>
     final learnedAt = entry?['learned_at'] as int?;
     final title = node['title'] as String? ?? '';
     final commentController = TextEditingController();
+    // V4.4.2（+41 P1-1）：回顾记录输入状态（独立区，与批注分开）。
+    final reviewController = TextEditingController();
+    final now = DateTime.now();
+    int reviewDate = DateTime(now.year, now.month, now.day).millisecondsSinceEpoch;
 
     // V4.4.1（+40 P1-4/6）：评论区/批注独立表读取，时间倒序；
     // 单测 fake store 未注入批注时降级空列表，不顶掉条目详情。
@@ -1115,7 +1271,37 @@ class _KnowledgePageState extends State<KnowledgePage>
       }
     }
 
+    // V4.4.2（+41 P2-2）：域内引用边（保留 +41 已做的 knowledge.db 内互链）。
+    Future<List<Map<String, Object?>>> loadLinks() async {
+      try {
+        return await widget.store.linksFrom(nodeId);
+      } catch (_) {
+        return const <Map<String, Object?>>[];
+      }
+    }
+
+    // V4.4.2（+41 P1-1）：回顾记录（独立表，不碰批注），时间倒序。
+    Future<List<Map<String, Object?>>> loadReviews() async {
+      try {
+        return await widget.store.reviewsOf(nodeId);
+      } catch (_) {
+        return const <Map<String, Object?>>[];
+      }
+    }
+
+    // V4.4.2（+41 P2-2）：跨域引用（只读关联 life/work，不写对方库）。
+    Future<List<Map<String, Object?>>> loadRefs() async {
+      try {
+        return await widget.store.refsOf(nodeId);
+      } catch (_) {
+        return const <Map<String, Object?>>[];
+      }
+    }
+
     var annotations = await loadAnnotations();
+    var links = await loadLinks();
+    var reviews = await loadReviews();
+    var refs = await loadRefs();
     if (!mounted) return;
 
     await showDialog<void>(
@@ -1185,6 +1371,314 @@ class _KnowledgePageState extends State<KnowledgePage>
                         onPressed: () async {
                           await widget.store.deleteAnnotation(a['id'] as int);
                           annotations = await loadAnnotations();
+                          setDialogState(() {});
+                        },
+                      ),
+                    ),
+                  const Divider(height: 16),
+                  // V4.4.2（+41 P1-1）：回顾记录（独立表，与批注两层东西）。
+                  Row(
+                    children: <Widget>[
+                      const Text('回顾记录',
+                          style: TextStyle(fontWeight: FontWeight.bold)),
+                      const Spacer(),
+                      Text('${reviews.length} 次',
+                          style: const TextStyle(fontSize: 12, color: Colors.grey)),
+                    ],
+                  ),
+                  if (reviews.isEmpty)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 4),
+                      child: Text('还没有回顾记录。点下方添加第一条。',
+                          style: TextStyle(fontSize: 12, color: Colors.grey)),
+                    )
+                  else
+                    for (var i = 0; i < reviews.length; i++)
+                      ListTile(
+                        key: Key('knowledge_review_${reviews[i]['id']}'),
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(reviews[i]['content'] as String? ?? '',
+                            style: const TextStyle(fontSize: 13)),
+                        subtitle: Text(
+                          KnowledgeExport.reviewLabel(
+                            index: i,
+                            count: reviews.length,
+                            date: _dateLabel(
+                                (reviews[i]['reviewed_at'] as num?)?.toInt() ?? 0),
+                          ),
+                          key: Key('knowledge_review_label_${reviews[i]['id']}'),
+                          style: const TextStyle(fontSize: 11),
+                        ),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            IconButton(
+                              key: Key('knowledge_review_edit_${reviews[i]['id']}'),
+                              icon: const Icon(Icons.edit_outlined, size: 18),
+                              tooltip: '编辑回顾',
+                              onPressed: () async {
+                                final r = reviews[i];
+                                final editCtrl = TextEditingController(
+                                    text: r['content'] as String? ?? '');
+                                int editDate =
+                                    (r['reviewed_at'] as num?)?.toInt() ?? reviewDate;
+                                final ok = await showDialog<bool>(
+                                  context: dialogContext,
+                                  builder: (context) => AlertDialog(
+                                    key: const Key('knowledge_review_edit_dialog'),
+                                    title: const Text('编辑回顾'),
+                                    content: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: <Widget>[
+                                        TextField(
+                                          controller: editCtrl,
+                                          maxLines: 3,
+                                          decoration: const InputDecoration(
+                                              labelText: '回顾内容',
+                                              border: OutlineInputBorder(),
+                                              isDense: true),
+                                        ),
+                                        const SizedBox(height: 8),
+                                        Row(
+                                          children: <Widget>[
+                                            Text('日期：${_dateLabel(editDate)}'),
+                                            const Spacer(),
+                                            TextButton.icon(
+                                              key: const Key('knowledge_review_edit_date'),
+                                              icon: const Icon(Icons.calendar_today, size: 16),
+                                              label: const Text('改日期'),
+                                              onPressed: () async {
+                                                final d = await showDatePicker(
+                                                  context: context,
+                                                  initialDate: DateTime.fromMillisecondsSinceEpoch(editDate),
+                                                  firstDate: DateTime(2000),
+                                                  lastDate: DateTime(2100),
+                                                );
+                                                if (d != null) editDate = d.millisecondsSinceEpoch;
+                                              },
+                                            ),
+                                          ],
+                                        ),
+                                      ],
+                                    ),
+                                    actions: <Widget>[
+                                      TextButton(
+                                        onPressed: () => Navigator.pop(context, false),
+                                        child: const Text('取消'),
+                                      ),
+                                      TextButton(
+                                        key: const Key('knowledge_review_edit_save'),
+                                        onPressed: () => Navigator.pop(context, true),
+                                        child: const Text('保存'),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                                if (ok != true || editCtrl.text.trim().isEmpty) return;
+                                await widget.store.updateReview(
+                                    r['id'] as int, editCtrl.text, editDate);
+                                reviews = await loadReviews();
+                                setDialogState(() {});
+                              },
+                            ),
+                            IconButton(
+                              key: Key('knowledge_review_delete_${reviews[i]['id']}'),
+                              icon: const Icon(Icons.delete_outline, size: 18),
+                              tooltip: '删除回顾（进回收站）',
+                              onPressed: () async {
+                                await widget.store.deleteReview(reviews[i]['id'] as int);
+                                reviews = await loadReviews();
+                                setDialogState(() {});
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+                  const SizedBox(height: 6),
+                  TextField(
+                    key: const Key('knowledge_review_field'),
+                    controller: reviewController,
+                    maxLines: 2,
+                    decoration: const InputDecoration(
+                      labelText: '本次回顾内容',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                    onChanged: (_) => setDialogState(() {}),
+                  ),
+                  if (longTextHint(reviewController.text) != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        longTextHint(reviewController.text)!,
+                        style: const TextStyle(fontSize: 12, color: Colors.orange),
+                      ),
+                    ),
+                  Row(
+                    children: <Widget>[
+                      Text('回顾日期：${_dateLabel(reviewDate)}',
+                          style: const TextStyle(fontSize: 12)),
+                      const Spacer(),
+                      TextButton.icon(
+                        key: const Key('knowledge_review_date_pick'),
+                        icon: const Icon(Icons.calendar_today, size: 16),
+                        label: const Text('改日期'),
+                        onPressed: () async {
+                          final d = await showDatePicker(
+                            context: dialogContext,
+                            initialDate: DateTime.fromMillisecondsSinceEpoch(reviewDate),
+                            firstDate: DateTime(2000),
+                            lastDate: DateTime(2100),
+                          );
+                          if (d != null) {
+                            setDialogState(() => reviewDate = d.millisecondsSinceEpoch);
+                          }
+                        },
+                      ),
+                    ],
+                  ),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: FilledButton.tonalIcon(
+                      key: const Key('knowledge_review_add'),
+                      icon: const Icon(Icons.add, size: 16),
+                      label: const Text('添加回顾'),
+                      onPressed: reviewController.text.trim().isEmpty
+                          ? null
+                          : () async {
+                              final text = reviewController.text;
+                              reviewController.clear();
+                              await widget.store.addReview(nodeId, text, reviewDate);
+                              reviews = await loadReviews();
+                              setDialogState(() {});
+                            },
+                    ),
+                  ),
+                  const Divider(height: 16),
+                  // V4.4.2（+41 P2-2）：域内引用（仅 knowledge.db 内条目互链）。
+                  Row(
+                    children: <Widget>[
+                      const Text('关联条目',
+                          style: TextStyle(fontWeight: FontWeight.bold)),
+                      const Spacer(),
+                      Text('${links.length} 条',
+                          style: const TextStyle(fontSize: 12, color: Colors.grey)),
+                    ],
+                  ),
+                  if (links.isEmpty)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 4),
+                      child: Text('还没关联其他条目。',
+                          style: TextStyle(fontSize: 12, color: Colors.grey)),
+                    )
+                  else
+                    for (final link in links)
+                      ListTile(
+                        key: Key('knowledge_link_${link['link_id']}'),
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(Icons.link, size: 18),
+                        title: Text(link['to_title'] as String? ?? '',
+                            style: const TextStyle(fontSize: 13)),
+                        trailing: IconButton(
+                          key: Key('knowledge_link_delete_${link['link_id']}'),
+                          icon: const Icon(Icons.link_off, size: 18),
+                          tooltip: '取消关联',
+                          onPressed: () async {
+                            await widget.store
+                                .removeLink(link['link_id'] as int);
+                            links = await loadLinks();
+                            setDialogState(() {});
+                          },
+                        ),
+                        onTap: () async {
+                          Navigator.pop(dialogContext);
+                          await _openEntryDetail(link['to_node_id'] as int);
+                        },
+                      ),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      key: const Key('knowledge_link_add'),
+                      icon: const Icon(Icons.add_link, size: 16),
+                      label: const Text('关联条目',
+                          style: TextStyle(fontSize: 13)),
+                      onPressed: () async {
+                        final picked = await _pickEntryToLink(dialogContext);
+                        if (picked == null) return;
+                        try {
+                          await widget.store.addLink(nodeId, picked);
+                          links = await loadLinks();
+                          setDialogState(() {});
+                        } catch (e) {
+                          final msg = e is ArgumentError ? '${e.message}' : '$e';
+                          if (dialogContext.mounted) {
+                            ScaffoldMessenger.of(dialogContext)
+                                .showSnackBar(SnackBar(content: Text(msg)));
+                          }
+                        }
+                      },
+                    ),
+                  ),
+                  const Divider(height: 16),
+                  // V4.4.2（+41 P2-2）：跨域引用（只读关联 life/work 物品/日程）。
+                  Row(
+                    children: <Widget>[
+                      const Text('跨域引用',
+                          style: TextStyle(fontWeight: FontWeight.bold)),
+                      const Spacer(),
+                      Text('${refs.length} 条',
+                          style: const TextStyle(fontSize: 12, color: Colors.grey)),
+                    ],
+                  ),
+                  if (refs.isEmpty)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 4),
+                      child: Text('还没引用物品/日程。',
+                          style: TextStyle(fontSize: 12, color: Colors.grey)),
+                    )
+                  else
+                    for (final ref in refs)
+                      ListTile(
+                        key: Key('knowledge_ref_${ref['id']}'),
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(Icons.link, size: 18),
+                        title: Text(
+                          '引用自：${_refKindLabel(ref['ref_kind'] as String? ?? '')}${ref['ref_title'] as String? ?? ''}',
+                          style: const TextStyle(fontSize: 13),
+                        ),
+                        trailing: IconButton(
+                          key: Key('knowledge_ref_delete_${ref['id']}'),
+                          icon: const Icon(Icons.link_off, size: 18),
+                          tooltip: '取消引用',
+                          onPressed: () async {
+                            await widget.store.deleteRef(ref['id'] as int);
+                            refs = await loadRefs();
+                            setDialogState(() {});
+                          },
+                        ),
+                      ),
+                  if (widget.refCandidatesLoader != null)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        key: const Key('knowledge_ref_add'),
+                        icon: const Icon(Icons.add_link, size: 16),
+                        label: const Text('引用物品/日程',
+                            style: TextStyle(fontSize: 13)),
+                        onPressed: () async {
+                          final picked = await _pickRefCandidate(dialogContext);
+                          if (picked == null) return;
+                          await widget.store.addRef(
+                            fromNodeId: nodeId,
+                            refDomain: picked.domain,
+                            refKind: picked.kind,
+                            refTargetId: picked.targetId,
+                            refTitle: picked.title,
+                          );
+                          refs = await loadRefs();
                           setDialogState(() {});
                         },
                       ),
@@ -1445,6 +1939,30 @@ class _SubjectTile extends StatelessWidget {
             ],
           ),
           children: <Widget>[
+            // V4.4.2（+41 主主题自然生长）：前 30 条不提示建主题；
+            // 第 31 条起在学科空态给「建议归类到主题」提示（只提示、不强制）。
+            FutureBuilder<int>(
+              future: () async {
+                try {
+                  return await store.activeEntryCount();
+                } catch (_) {
+                  // 单测 fake store 无真库时降级 0，不顶掉学科树。
+                  return 0;
+                }
+              }(),
+              builder: (context, countSnap) {
+                final total = countSnap.data ?? 0;
+                if (total < 31) return const SizedBox.shrink();
+                return Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                  child: Text(
+                    '已记 $total 条，建议归类到主题（不强制，可继续随手记）。',
+                    key: const Key('knowledge_topic_suggestion'),
+                    style: const TextStyle(fontSize: 12, color: Colors.grey),
+                  ),
+                );
+              },
+            ),
             _TopicList(
               store: store,
               parentId: node['id'] as int,
@@ -1680,6 +2198,101 @@ class _TopicTile extends StatelessWidget {
     }
   }
 
+  /// V4.4.2（+41 P2-3）：主题下条目批量调整成熟度。
+  /// 弹窗内多选条目（state 留弹窗，不改 StatelessWidget 结构），选一档
+  /// （🟤青果/🟡半熟/🔴熟果）后提交；数据层逐条校验，practice 非熟果
+  /// 或含非条目 → 整批拒绝，ArgumentError 友好中文提示。
+  Future<void> _batchMaturity(BuildContext context) async {
+    final entries = await store.childrenOf(node['id'] as int);
+    if (!context.mounted) return;
+    if (entries.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('这个主题还没有条目')));
+      return;
+    }
+    final selected = <int>{};
+    var maturity = 0;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          key: const Key('knowledge_batch_maturity_dialog'),
+          title: const Text('批量调整成熟度'),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  const Text('选择条目：', style: TextStyle(fontSize: 13)),
+                  for (final e in entries)
+                    CheckboxListTile(
+                      key: Key('knowledge_batch_item_${e['id']}'),
+                      dense: true,
+                      value: selected.contains(e['id']),
+                      title: Text(e['title'] as String? ?? '',
+                          style: const TextStyle(fontSize: 13)),
+                      onChanged: (checked) => setDialogState(() {
+                        if (checked == true) {
+                          selected.add(e['id'] as int);
+                        } else {
+                          selected.remove(e['id']);
+                        }
+                      }),
+                    ),
+                  const SizedBox(height: 8),
+                  const Text('调整为：', style: TextStyle(fontSize: 13)),
+                  Wrap(
+                    spacing: 8,
+                    children: <Widget>[
+                      for (var m = 0; m < 3; m++)
+                        ChoiceChip(
+                          key: Key('knowledge_batch_maturity_$m'),
+                          label: Text(const <String>['🟤青果', '🟡半熟', '🔴熟果'][m],
+                              style: const TextStyle(fontSize: 12)),
+                          selected: maturity == m,
+                          onSelected: (_) => setDialogState(() => maturity = m),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              key: const Key('knowledge_batch_maturity_ok'),
+              onPressed: selected.isEmpty
+                  ? null
+                  : () async {
+                      try {
+                        await store.setMaturityBatch(selected.toList(), maturity);
+                        if (dialogContext.mounted) Navigator.pop(dialogContext);
+                        await onChanged();
+                      } catch (e) {
+                        final msg = e is ArgumentError ? '${e.message}' : '$e';
+                        if (dialogContext.mounted) {
+                          Navigator.pop(dialogContext);
+                        }
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context)
+                              .showSnackBar(SnackBar(content: Text(msg)));
+                        }
+                      }
+                    },
+              child: const Text('应用'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final title = node['title'] as String? ?? '';
@@ -1698,10 +2311,14 @@ class _TopicTile extends StatelessWidget {
                 onSelected: (action) async {
                   if (action == 'delete') {
                     await _confirmDeleteTopic(context);
+                  } else if (action == 'batch_maturity') {
+                    await _batchMaturity(context);
                   }
                 },
-                itemBuilder: (context) => const <PopupMenuEntry<String>>[
-                  PopupMenuItem<String>(
+                itemBuilder: (context) => <PopupMenuEntry<String>>[
+                  const PopupMenuItem<String>(
+                      value: 'batch_maturity', child: Text('批量调整成熟度')),
+                  const PopupMenuItem<String>(
                       value: 'delete', child: Text('删除主题')),
                 ],
               ),

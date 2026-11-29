@@ -22,6 +22,7 @@ class DataOverviewStats {
     required this.dbBytes,
     this.subjectDistribution = const <String, int>{},
     this.tagDistribution = const <String, int>{},
+    this.subjectFruitDistribution = const <String, Map<String, int>>{},
   });
 
   /// 物品总件数（生活+工作活跃物品）。
@@ -59,6 +60,11 @@ class DataOverviewStats {
 
   /// V4.4.1（+40 P1-7）：按标签分布（标签名→条目数，纯本地统计）。
   final Map<String, int> tagDistribution;
+
+  /// V4.4.2（+41 P1-2）：每学科成熟度三档分布
+  /// （学科名→{unripe/half/ripe/total}，纯本地统计）。有数据时按学科
+  /// 分列三档；无数据回退到 +40 单行学科分布。
+  final Map<String, Map<String, int>> subjectFruitDistribution;
 }
 
 /// 数据概况页：纯展示 + 刷新按钮，数据由 [loadStats] 注入。
@@ -206,7 +212,15 @@ class _DataOverviewPageState extends State<DataOverviewPage> {
           _row('熟果', '${s.ripe} 条'),
           _row('创作表达', '${s.creativeEntries} 条'),
           // V4.4.1（+40 P1-7）：学科/标签维度（有数据才显示，纯本地）。
-          if (s.subjectDistribution.isNotEmpty)
+          // V4.4.2（+41 P1-2）：学科分布增强为每学科三档；无三档数据回退 +40 单行。
+          if (s.subjectFruitDistribution.isNotEmpty)
+            for (final entry in s.subjectFruitDistribution.entries)
+              _row(
+                '学科·${entry.key}',
+                '🟤${entry.value['unripe'] ?? 0} 🟡${entry.value['half'] ?? 0} '
+                '🔴${entry.value['ripe'] ?? 0} · 共 ${entry.value['total'] ?? 0} 条',
+              )
+          else if (s.subjectDistribution.isNotEmpty)
             _row('学科分布', s.subjectDistribution.entries
                 .map((e) => '${e.key} ${e.value}').join(' · ')),
           if (s.tagDistribution.isNotEmpty)
@@ -218,6 +232,20 @@ class _DataOverviewPageState extends State<DataOverviewPage> {
           for (final entry in s.dbBytes.entries)
             _row(entry.key, _kb(entry.value)),
         ]),
+        // V4.4.2（+41 P2-1）：空状态全链路——全 0 时给起步引导，不破坏任何数字行。
+        if (s.itemCount == 0 &&
+            s.knowledgeEntries == 0 &&
+            s.creativeEntries == 0 &&
+            s.backupCount == 0)
+          const Padding(
+            key: Key('data_overview_empty_hint'),
+            padding: EdgeInsets.fromLTRB(20, 8, 20, 0),
+            child: Text(
+              '还是一本空账。回首页说一句「XX放YY」记第一件物品，'
+              '或到知识页从一句话核心开始积累。',
+              style: TextStyle(fontSize: 12, color: Colors.grey),
+            ),
+          ),
         const Padding(
           padding: EdgeInsets.fromLTRB(20, 12, 20, 0),
           child: Text(

@@ -57,7 +57,7 @@ class KnowledgeDatabase {
   /// knowledge.db 专用 schema 版本（见类注释：分域版本号独立演进）。
   /// V4.4.1（+40）：v14→v15 新增 knowledge_annotations（批注/评论独立表，
   /// 不碰原文；条目回顾评论与行内批注共用一张表一个口径）。
-  static const int version = 15;
+  static const int version = 16;
 
   Database? _db;
   bool _writesBlocked = false;
@@ -127,6 +127,14 @@ class KnowledgeDatabase {
 
   /// V4.4.1（+40 P1-4/6）：批注/评论独立表——不修改 nodes/entries 原文。
   static const String tableAnnotations = 'knowledge_annotations';
+
+  /// V4.4.2（+41 P1-1）：回顾记录独立表——与批注两层东西，条目维度的
+  /// 「第 N 次回顾」记录，不碰批注表、不触发批注逻辑、不修改原文。
+  static const String tableReviews = 'knowledge_reviews';
+
+  /// V4.4.2（+41 P2-2）：跨域引用独立表——只读关联生活/工作域的物品/日程，
+  /// knowledge.db 只存 {域 + 目标 id + 名称快照}，不写对方库（三库物理隔离不变）。
+  static const String tableRefs = 'knowledge_refs';
 
   // ---------- 建库 ----------
 
@@ -202,6 +210,49 @@ class KnowledgeDatabase {
     await db.execute(
         'CREATE INDEX idx_meta_node ON $tableEntryMeta(node_id)');
     await _createAnnotationsTable(db);
+    await _createReviewsTable(db);
+    await _createRefsTable(db);
+  }
+
+  /// V4.4.2（+41 P1-1）：回顾记录独立表（条目维度「第 N 次回顾」）。
+  /// reviewed_at = 用户手动指定的回顾日期（默认当天，可改）；
+  /// 与 created_at（落库时刻）分离，避免编辑内容时回顾日期漂移。
+  Future<void> _createReviewsTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS $tableReviews (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        node_id INTEGER NOT NULL,
+        content TEXT NOT NULL,
+        reviewed_at INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        is_deleted INTEGER NOT NULL DEFAULT 0,
+        deleted_at INTEGER
+      )
+    ''');
+    await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_reviews_node ON $tableReviews(node_id)');
+  }
+
+  /// V4.4.2（+41 P2-2）：跨域引用独立表（只读关联，不写对方库）。
+  /// ref_domain = life/work；ref_kind = item/reminder；ref_title = 名称快照
+  ///（对方库改名不影响历史引用展示，引用不修改被引用条目原文）。
+  Future<void> _createRefsTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS $tableRefs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        from_node_id INTEGER NOT NULL,
+        ref_domain TEXT NOT NULL,
+        ref_kind TEXT NOT NULL,
+        ref_target_id INTEGER NOT NULL,
+        ref_title TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        is_deleted INTEGER NOT NULL DEFAULT 0,
+        deleted_at INTEGER
+      )
+    ''');
+    await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_refs_from ON $tableRefs(from_node_id)');
   }
 
   Future<void> _createAnnotationsTable(Database db) async {
@@ -225,6 +276,11 @@ class KnowledgeDatabase {
     // knowledge.db 首版即 14；v15 加批注表（幂等，老库升级与备份还原同源）。
     if (oldVersion < 15 && newVersion >= 15) {
       await _createAnnotationsTable(db);
+    }
+    // V4.4.2（+41）：v16 加回顾记录表 + 跨域引用表（均幂等，ALTER 前探表）。
+    if (oldVersion < 16 && newVersion >= 16) {
+      await _createReviewsTable(db);
+      await _createRefsTable(db);
     }
   }
 
@@ -553,6 +609,154 @@ class KnowledgeDatabase {
     );
   }
 
+  // ---------- 回顾记录（V4.4.2 +41 P1-1，独立表不碰批注/原文） ----------
+
+  /// 追加一条回顾记录。reviewedAt = 用户指定回顾日期（默认当天，可改）。
+  /// 返回新记录 id。内容仅去空白校验；超长由 UI 提示（+39 口径不截断）。
+  Future<int> addReview(int nodeId, String content, int reviewedAt) async {
+    _guardWrite();
+    final text = content.trim();
+    if (text.isEmpty) {
+      throw ArgumentError.value(content, 'content', '回顾内容不能为空');
+    }
+    final db = await open();
+    final now = DateTime.now().millisecondsSinceEpoch;
+    return db.insert(tableReviews, <String, Object?>{
+      'node_id': nodeId,
+      'content': text,
+      'reviewed_at': reviewedAt,
+      'created_at': now,
+      'updated_at': now,
+      'is_deleted': 0,
+    });
+  }
+
+  /// 按条目取回顾记录，时间倒序（按 reviewed_at，PM 口径），过滤软删行。
+  Future<List<Map<String, Object?>>> reviewsOf(int nodeId) async {
+    final db = await open();
+    return db.query(tableReviews,
+        where: 'node_id = ? AND is_deleted = 0',
+        whereArgs: <Object?>[nodeId],
+        orderBy: 'reviewed_at DESC, id DESC');
+  }
+
+  /// 编辑回顾记录（内容 + 日期），不改知识条目原文。
+  Future<void> updateReview(
+      int reviewId, String content, int reviewedAt) async {
+    _guardWrite();
+    final text = content.trim();
+    if (text.isEmpty) {
+      throw ArgumentError.value(content, 'content', '回顾内容不能为空');
+    }
+    final db = await open();
+    await db.update(
+      tableReviews,
+      <String, Object?>{
+        'content': text,
+        'reviewed_at': reviewedAt,
+        'updated_at': DateTime.now().millisecondsSinceEpoch,
+      },
+      where: 'id = ? AND is_deleted = 0',
+      whereArgs: <Object?>[reviewId],
+    );
+  }
+
+  /// 软删回顾记录（进回收站、可恢复，本地备份保留痕迹）。
+  Future<void> deleteReview(int reviewId) async {
+    _guardWrite();
+    final db = await open();
+    final now = DateTime.now().millisecondsSinceEpoch;
+    await db.update(
+      tableReviews,
+      <String, Object?>{
+        'is_deleted': 1,
+        'deleted_at': now,
+        'updated_at': now,
+      },
+      where: 'id = ? AND is_deleted = 0',
+      whereArgs: <Object?>[reviewId],
+    );
+  }
+
+  /// 批量取回顾条数（树视图角标用；key=node_id，仅活跃记录）。
+  Future<Map<int, int>> reviewCountsOf(List<int> nodeIds) async {
+    if (nodeIds.isEmpty) return const <int, int>{};
+    final db = await open();
+    final placeholders = List.filled(nodeIds.length, '?').join(', ');
+    final rows = await db.query(tableReviews,
+        columns: <String>['node_id', 'COUNT(*) AS cnt'],
+        where: 'node_id IN ($placeholders) AND is_deleted = 0',
+        whereArgs: nodeIds,
+        groupBy: 'node_id');
+    return <int, int>{
+      for (final row in rows)
+        row['node_id'] as int: (row['cnt'] as num?)?.toInt() ?? 0,
+    };
+  }
+
+  // ---------- 跨域引用（V4.4.2 +41 P2-2，只读不写对方库） ----------
+
+  /// 追加一条跨域引用（幂等去重：同 from + 域 + kind + 目标 id 不重复）。
+  /// [refDomain] 仅允许 life/work（红线：不写对方库；日程归 life 域）。
+  Future<int> addRef({
+    required int fromNodeId,
+    required String refDomain,
+    required String refKind,
+    required int refTargetId,
+    required String refTitle,
+  }) async {
+    _guardWrite();
+    if (refDomain != 'life' && refDomain != 'work') {
+      throw ArgumentError.value(refDomain, 'refDomain', '引用域只能是生活或工作');
+    }
+    final title = refTitle.trim();
+    if (title.isEmpty) {
+      throw ArgumentError.value(refTitle, 'refTitle', '引用目标名称不能为空');
+    }
+    final db = await open();
+    final existing = await db.query(tableRefs,
+        where: 'from_node_id = ? AND ref_domain = ? AND ref_kind = ? '
+            'AND ref_target_id = ? AND is_deleted = 0',
+        whereArgs: <Object?>[
+          fromNodeId, refDomain, refKind, refTargetId
+        ],
+        limit: 1);
+    if (existing.isNotEmpty) return existing.first['id'] as int;
+    return db.insert(tableRefs, <String, Object?>{
+      'from_node_id': fromNodeId,
+      'ref_domain': refDomain,
+      'ref_kind': refKind,
+      'ref_target_id': refTargetId,
+      'ref_title': title,
+      'created_at': DateTime.now().millisecondsSinceEpoch,
+      'is_deleted': 0,
+    });
+  }
+
+  /// 按条目取跨域引用（含软删行由调用方决定是否看，默认仅活跃）。
+  Future<List<Map<String, Object?>>> refsOf(int nodeId) async {
+    final db = await open();
+    return db.query(tableRefs,
+        where: 'from_node_id = ? AND is_deleted = 0',
+        whereArgs: <Object?>[nodeId],
+        orderBy: 'created_at DESC, id DESC');
+  }
+
+  /// 软删一条跨域引用（取消引用，保留痕迹）。
+  Future<void> deleteRef(int refId) async {
+    _guardWrite();
+    final db = await open();
+    await db.update(
+      tableRefs,
+      <String, Object?>{
+        'is_deleted': 1,
+        'deleted_at': DateTime.now().millisecondsSinceEpoch,
+      },
+      where: 'id = ? AND is_deleted = 0',
+      whereArgs: <Object?>[refId],
+    );
+  }
+
   /// V4.4.1（+40 P1-7）：按标签统计未删条目数（纯本地，JOIN 三表）。
   /// 知识库标签本身没有独立写入口（+37 产品口径），本方法为将来标签
   /// 落表后预留；当前表为空返回空 Map，数据概况页据此不显示该行。
@@ -584,6 +788,16 @@ class KnowledgeDatabase {
     final entries = await db.query(tableNodes,
         where: 'is_deleted = 0 AND node_type = ?', whereArgs: <Object?>['entry']);
     return '${subjects.length} 学科 / ${entries.length} 条目';
+  }
+
+  /// V4.4.2（+41 主主题自然生长）：活跃条目总数（全库，未软删）。
+  /// 前 30 条不提示建主题；第 31 条起在学科空态提示「建议归类到主题」。
+  Future<int> activeEntryCount() async {
+    final db = await open();
+    final rows = await db.query(tableNodes,
+        columns: <String>['COUNT(*) AS cnt'],
+        where: 'is_deleted = 0 AND node_type = ?', whereArgs: <Object?>['entry']);
+    return (rows.first['cnt'] as num?)?.toInt() ?? 0;
   }
 
   // ---------- 写入口（Writer） ----------
@@ -832,6 +1046,94 @@ class KnowledgeDatabase {
     );
   }
 
+  /// V4.4.2（+41 P2-3）：批量标成熟度。复用 [setMaturity] 的单条校验口径
+  /// （只挂 entry、practice 锁死熟果），逐条校验通过后才批量写；
+  /// 任一条不合格整批拒绝（ArgumentError），不部分写入。
+  /// 返回实际更新条数。
+  Future<int> setMaturityBatch(List<int> nodeIds, int maturity) async {
+    _guardWrite();
+    if (nodeIds.isEmpty) return 0;
+    final uniqueIds = nodeIds.toSet().toList();
+    final db = await open();
+    // 逐条复用单条校验：非 entry / practice 改成熟度 → 抛错，整批不写。
+    for (final id in uniqueIds) {
+      final node = await nodeById(id);
+      if (node == null || node['node_type'] != 'entry') {
+        throw ArgumentError.value(id, 'nodeIds', '成熟度只挂在条目上');
+      }
+      if ((node['is_system'] as int) == 0) {
+        final metaRows = await db.query(tableEntryMeta,
+            where: 'node_id = ? AND meta_key = ?',
+            whereArgs: <Object?>[id, '_template'],
+            limit: 1);
+        if (metaRows.isNotEmpty &&
+            metaRows.first['meta_value'] == 'practice' &&
+            maturity != 2) {
+          throw ArgumentError.value(
+              maturity, 'maturity', '写作练习条目完成即熟果，不能改成熟度');
+        }
+      }
+    }
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final placeholders = List.filled(uniqueIds.length, '?').join(', ');
+    return db.update(
+      tableNodes,
+      <String, Object?>{
+        'maturity': maturity.clamp(0, 2),
+        'updated_at': now,
+      },
+      where: 'id IN ($placeholders) AND is_deleted = 0',
+      whereArgs: uniqueIds,
+    );
+  }
+
+  // ---------- 域内条目互链（V4.4.2 +41 P2-2，PM 拍板仅知识域内） ----------
+
+  /// 加一条域内引用边（from → to，均须为未删节点）。幂等：同向重复不新增。
+  /// 仅在 knowledge.db 内写，不碰 life/work 库（红线：不跨域混写）。
+  Future<int> addLink(int fromNodeId, int toNodeId) async {
+    _guardWrite();
+    if (fromNodeId == toNodeId) {
+      throw ArgumentError.value(toNodeId, 'toNodeId', '不能引用自己');
+    }
+    final db = await open();
+    for (final id in <int>[fromNodeId, toNodeId]) {
+      final node = await nodeById(id);
+      if (node == null || (node['is_deleted'] as int) == 1) {
+        throw ArgumentError.value(id, 'nodeId', '引用端节点不存在或已删除');
+      }
+    }
+    final existing = await db.query(tableLinks,
+        where: 'from_node_id = ? AND to_node_id = ?',
+        whereArgs: <Object?>[fromNodeId, toNodeId],
+        limit: 1);
+    if (existing.isNotEmpty) return 0;
+    return db.insert(tableLinks, <String, Object?>{
+      'from_node_id': fromNodeId,
+      'to_node_id': toNodeId,
+      'created_at': DateTime.now().millisecondsSinceEpoch,
+    });
+  }
+
+  /// 取某节点发出的引用边（JOIN nodes 过滤两端软删，边本身不软删）。
+  /// 返回 [{link_id, to_node_id, to_title}]，按建立时间倒序。
+  Future<List<Map<String, Object?>>> linksFrom(int nodeId) async {
+    final db = await open();
+    return db.rawQuery('''
+      SELECT l.id AS link_id, l.to_node_id AS to_node_id, n.title AS to_title
+      FROM $tableLinks l JOIN $tableNodes n ON n.id = l.to_node_id
+      WHERE l.from_node_id = ? AND n.is_deleted = 0
+      ORDER BY l.created_at DESC, l.id DESC
+    ''', <Object?>[nodeId]);
+  }
+
+  /// 删除一条引用边（物理删边，边不是业务数据；节点原文不受影响）。
+  Future<int> removeLink(int linkId) async {
+    _guardWrite();
+    final db = await open();
+    return db.delete(tableLinks, where: 'id = ?', whereArgs: <Object?>[linkId]);
+  }
+
   /// 删除节点：**整棵子树软删**（nodes + entries 行标记，不物理清除）。
   /// knowledge_links 边**不软删**（JOIN 主表过滤，恢复后边自动接回）。
   /// 系统预置主题（is_system=1）不可删。
@@ -929,7 +1231,8 @@ class KnowledgeDatabase {
 
   // ---------- 备份（+37 填实：六表全量行；FTS/派生列不备份，恢复后重建） ----------
 
-  /// 导出 knowledge 分区（六表 + v15 批注表，全量行含软删，保证还原保真）。
+  /// 导出 knowledge 分区（六表 + v15 批注表 + v16 回顾/引用表，
+  /// 全量行含软删，保证还原保真）。
   /// **不导 search_text**——派生列恢复后由 [_rebuildSearchText] 全量重建
   /// （FTS/派生列是可重建的索引，不是真数据；台账 2026-11-28 留档）。
   Future<Map<String, Object?>> exportBackup() async {
@@ -946,6 +1249,8 @@ class KnowledgeDatabase {
       tableLinks: await db.query(tableLinks, orderBy: 'id ASC'),
       tableEntryMeta: await db.query(tableEntryMeta, orderBy: 'id ASC'),
       tableAnnotations: await db.query(tableAnnotations, orderBy: 'id ASC'),
+      tableReviews: await db.query(tableReviews, orderBy: 'id ASC'),
+      tableRefs: await db.query(tableRefs, orderBy: 'id ASC'),
     };
   }
 
@@ -983,8 +1288,11 @@ class KnowledgeDatabase {
       await txn.delete(tableLinks);
       await txn.delete(tableEntryMeta);
       await txn.delete(tableAnnotations);
+      await txn.delete(tableReviews);
+      await txn.delete(tableRefs);
       for (final table in <String>[tableNodes, tableEntries, tableTags,
-        tableEntryTags, tableLinks, tableEntryMeta, tableAnnotations]) {
+        tableEntryTags, tableLinks, tableEntryMeta, tableAnnotations,
+        tableReviews, tableRefs]) {
         for (final row in _rowsOf(data, table)) {
           final clean = <String, Object?>{...row}
             ..remove('search_text'); // 派生列不进库，恢复后重建。

@@ -36,7 +36,7 @@ void main() {
   test('v63 批注：schema v15 建表，追加/倒序/编辑/软删全链', () async {
     final store = await newStore();
     final id = await makeEntry(store);
-    expect(KnowledgeDatabase.version, 15);
+    expect(KnowledgeDatabase.version, 16);
     expect(await store.annotationsOf(id), isEmpty);
 
     final a1 = await store.addAnnotation(id, '第一条批注');

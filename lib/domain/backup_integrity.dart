@@ -164,6 +164,44 @@ class BackupIntegrity {
         issues.add('knowledge_annotations[$i] 批注内容为空');
       }
     }
+    // V4.4.2（+41 P1-1）：回顾记录外键 + 空内容校验。
+    final reviewRows =
+        (backup['knowledge_reviews'] as List<Object?>? ?? const [])
+            .whereType<Map<Object?, Object?>>()
+            .map((r) => <String, Object?>{
+                  for (final e in r.entries) '${e.key}': e.value,
+                })
+            .toList();
+    for (var i = 0; i < reviewRows.length; i++) {
+      final r = reviewRows[i];
+      if (!nodeIds.contains(r['node_id'])) {
+        issues.add('knowledge_reviews[$i] 的 node_id=${r['node_id']} 指向不存在的节点');
+      }
+      if ((r['content'] as String? ?? '').trim().isEmpty) {
+        issues.add('knowledge_reviews[$i] 回顾内容为空');
+      }
+    }
+    // V4.4.2（+41 P2-2）：跨域引用外键 + 域合法性校验。
+    final refRows =
+        (backup['knowledge_refs'] as List<Object?>? ?? const [])
+            .whereType<Map<Object?, Object?>>()
+            .map((r) => <String, Object?>{
+                  for (final e in r.entries) '${e.key}': e.value,
+                })
+            .toList();
+    for (var i = 0; i < refRows.length; i++) {
+      final r = refRows[i];
+      if (!nodeIds.contains(r['from_node_id'])) {
+        issues.add('knowledge_refs[$i] 的 from_node_id=${r['from_node_id']} 指向不存在的节点');
+      }
+      final domain = r['ref_domain'];
+      if (domain != 'life' && domain != 'work') {
+        issues.add('knowledge_refs[$i] 的 ref_domain=$domain 非法');
+      }
+      if ((r['ref_title'] as String? ?? '').trim().isEmpty) {
+        issues.add('knowledge_refs[$i] 引用目标名称为空');
+      }
+    }
     return issues;
   }
 

@@ -2492,6 +2492,9 @@ class _HomePageState extends State<HomePage> {
             // V4.4.1（+40 P2-8）：MD 导出/读书报告走系统保存面板；
             // 同 daily_report_page 口径，用户点导出时才构造，不在 build 期。
             gateway: SystemBackupGateway(),
+            // V4.4.2（+41 P2-2）：跨域引用候选源——只读装配 life/work 的
+            // 物品+日程，绝不写对方库；无 hub 时 null=引用区只展示不添加。
+            refCandidatesLoader: widget.hub == null ? null : _loadRefCandidates,
           );
         }
         return BuildingPlaceholderPage(
@@ -2550,6 +2553,8 @@ class _HomePageState extends State<HomePage> {
     var creativeEntries = 0;
     // V4.4.1（+40 P1-7）：按学科/标签分布（纯本地，不联网）。
     final subjectDistribution = <String, int>{};
+    // V4.4.2（+41 P1-2）：每学科三档成熟度分布。
+    final subjectFruitDistribution = <String, Map<String, int>>{};
     final tagDistribution = <String, int>{};
     final store = widget.knowledgeStore;
     if (store != null) {
@@ -2561,7 +2566,14 @@ class _HomePageState extends State<HomePage> {
         ripe += c['ripe'] ?? 0;
         final total = c['total'] ?? 0;
         if (total > 0) {
-          subjectDistribution[subject['title'] as String? ?? '未命名'] = total;
+          final subjectName = subject['title'] as String? ?? '未命名';
+          subjectDistribution[subjectName] = total;
+          subjectFruitDistribution[subjectName] = <String, int>{
+            'unripe': c['unripe'] ?? 0,
+            'half': c['half'] ?? 0,
+            'ripe': c['ripe'] ?? 0,
+            'total': total,
+          };
         }
       }
       for (final topic in await store.creativeTopics()) {
@@ -2608,6 +2620,7 @@ class _HomePageState extends State<HomePage> {
       dbBytes: dbBytes,
       subjectDistribution: subjectDistribution,
       tagDistribution: tagDistribution,
+      subjectFruitDistribution: subjectFruitDistribution,
     );
   }
 
@@ -2865,6 +2878,49 @@ class _HomePageState extends State<HomePage> {
       throw StateError('${domain.label}暂不支持提醒');
     }
     return repo as ReminderRepository;
+  }
+
+  /// V4.4.2（+41 P2-2）：跨域引用候选源（只读装配 life/work 的物品 + 日程）。
+  /// 红线：只读不写对方库；任一域读取失败即跳过该域，不顶掉知识页。
+  Future<List<RefCandidate>> _loadRefCandidates() async {
+    final hub = widget.hub;
+    if (hub == null) return const <RefCandidate>[];
+    final out = <RefCandidate>[];
+    for (final domain in <InventoryDomain>[
+      InventoryDomain.life,
+      InventoryDomain.work,
+    ]) {
+      try {
+        final repo = hub.instanceOf(domain).repository;
+        // await 会打断类型提升 → 先显式取具体类型再 await。
+        final ReminderRepository? remindersRepo =
+            repo is ReminderRepository ? repo as ReminderRepository : null;
+        for (final row in await repo.getAllItemsWithLocations()) {
+          final id = row.item.id;
+          if (id == null || row.item.isDeleted) continue;
+          out.add(RefCandidate(
+            domain: domain.id,
+            kind: 'item',
+            targetId: id,
+            title: row.item.name,
+          ));
+        }
+        if (remindersRepo != null) {
+          for (final r in await remindersRepo.getReminders()) {
+            if (r.id == null || r.isDeleted) continue;
+            out.add(RefCandidate(
+              domain: domain.id,
+              kind: 'reminder',
+              targetId: r.id!,
+              title: r.title,
+            ));
+          }
+        }
+      } catch (_) {
+        // 单域能力未开/读取失败 → 跳过，不影响其他域候选。
+      }
+    }
+    return out;
   }
 
   Future<List<Reminder>> _listDeletedReminders(InventoryDomain domain) =>

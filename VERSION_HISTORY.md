@@ -1356,3 +1356,15 @@ APK 存名 `home-inventory-v414.apk`，直链带 sharecode；二维码 516×516 
 - aapt2 实测：versionCode=46 versionName=4.4.7；58,723,420 字节（56.0MB）；sha256 `eca3158471a479553d1788b6fa9687f2f3dacdcca9fac1533cd4e52daa70f001`；签名 c1647f33… 不变，可覆盖安装。
 - 部署：v442 APK 归档 apk_archive/（直链五版 v443~v447，279M）→ 一次部署成功；线上页面核验（V4.4.7×6/sha/直链/versionCode=46 全中）+ 线上 APK 直链下载 sha 逐字一致、字节数一致；二维码 516×516 + zxingcpp 解码校验一致；版本链 →46(V4.4.7)，V4.4.6 降历史索引首位。
 - **真机签=PM，AI 不代签**：+46 待 PM 验收（衣寝/餐饮进页直达子页内容、☰ 全局侧栏子签切换正常），并续验收 +45 一条 + +44 八条。
+
+## V4.4.8（+47）· 衣橱两级录入恢复版（2026-11-30 清晨上线）
+
+- 需求链：+46 上线后 PM 真机问「录入界面怎么变了，原来的上装下装哪些东西呢」——+44 曾按回执③「五类平级无二级子类」删掉子类选择，真机使用发现需要区分上装/下装。PM 拍板恢复。按铁律升号发版。
+- versionCode=47 / versionName=4.4.8；commit 320abab（8 文件 +93/-16）；六库版本全不动。
+- 恢复范围：录入/编辑表单选「衣服」后出现子类 chips（上装/下装/外套/连衣裙/套装，key wardrobe_subcategory_chips），可不选=普通「衣服」；切走衣服大类子类自动清空；其它四类无子类。保存落细类值（top/bottom/outer/dress/suit），筛选/概况/推荐照旧 normalizeCategory 归一聚合（五类分布不变）。displayLabel 旧口径不变（「衣服·上装」等）。
+- **旧数据零迁移**：+44 只归一显示没改库（legacy 值一直在 validCategoryValues 并集白名单里），恢复后旧记录自动显示回原子类——PM 的上装/下装/套装记录无一条丢失。
+- catalog：公开 clothesSubCategories/subCategoryLabels/isClothesSub；_legacyLabels 复用为子类显示名。
+- 测试：v66 ⑬ 按两级恢复口径改写（wardrobe_group_chips/_categoriesOfGroup 仍 isFalse——恢复的是衣服子类行不是旧两级大类模式）；v66 ⑮ 新增目录层三保证锁（旧数据直显/聚合不受影响/五类不破坏）；版号锁四处 4.4.8+47 保行数一条未删。**全量 842/842 全绿**，analyze 0 error / 0 warning（11 条 info 与基线同性质）。
+- aapt2 实测：versionCode=47 versionName=4.4.8；58,739,804 字节（56.0MB）；sha256 `a01ad9fad14263c076944035003aaecc21b8915bb99b7f131ae55b65615394a9`；签名 c1647f33… 不变，可覆盖安装。
+- 部署：v443 APK 归档 apk_archive/（直链五版 v444~v448，280M）→ 一次部署成功；线上页面核验全中 + 线上 APK 直链下载 sha 逐字一致、字节数一致；二维码 516×516 + zxingcpp 解码校验一致；版本链 →47(V4.4.8)，V4.4.7 降历史索引首位。
+- **真机签=PM，AI 不代签**：+47 待 PM 验收（录入选衣服出子类行、旧记录显示回子类、保存后列表显示「衣服·上装」等）。

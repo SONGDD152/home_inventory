@@ -2,6 +2,7 @@ import '../data/domain.dart';
 import '../data/inventory_database.dart';
 import '../data/inventory_repository.dart';
 import '../data/knowledge_database.dart';
+import '../data/wardrobe_database.dart';
 import 'backup_integrity.dart';
 
 /// V4.2.1（+34）：**全系统备份**——生活区 + 工作区两本账打包成**一份 JSON**。
@@ -50,14 +51,24 @@ class FullSystemBackup {
   FullSystemBackup({
     required Map<InventoryDomain, InventoryRepository> repositories,
     KnowledgeDatabase? knowledgeStore,
+    WardrobeDatabase? wardrobeStore,
   })  : _repositories =
             Map<InventoryDomain, InventoryRepository>.of(repositories),
-        _knowledgeStore = knowledgeStore;
+        _knowledgeStore = knowledgeStore,
+        _wardrobeStore = wardrobeStore;
 
   final Map<InventoryDomain, InventoryRepository> _repositories;
 
   /// 知识库读写口（null = 未建库形态，knowledge 分区恒空壳）。
   final KnowledgeDatabase? _knowledgeStore;
+
+  /// V4.4.3（+42 衣橱）：衣橱读写口（null = 无衣橱能力，wardrobe 分区恒空壳）。
+  /// 衣橱不入 [InventoryDomain] 枚举（顶栏分段注册表驱动），分区键用
+  /// 常量字符串 [wardrobePartitionKey]。
+  final WardrobeDatabase? _wardrobeStore;
+
+  /// 衣橱分区键（全系统备份 JSON 的 domains 键与分区 body 的 domain 字段）。
+  static const String wardrobePartitionKey = 'wardrobe';
 
   /// 全系统备份的类型标识（顶层 `kind` 字段）。
   static const String kindFullSystem = 'full_system';
@@ -106,6 +117,18 @@ class FullSystemBackup {
         entries[domain.id] = _knowledgeShellPartition();
       }
     }
+    // V4.4.3（+42 衣橱）：wardrobe 分区——真数据或空壳（未注入 store 时）。
+    if (_wardrobeStore != null) {
+      final body = await _wardrobeStore.exportBackup();
+      BackupIntegrity.ensureValid(body, knowledge: false, wardrobe: true);
+      entries[wardrobePartitionKey] = body;
+    } else {
+      entries[wardrobePartitionKey] = <String, Object?>{
+        'app': 'home_inventory',
+        'domain': wardrobePartitionKey,
+        'schemaVersion': WardrobeDatabase.version,
+      };
+    }
     return <String, Object?>{
       'app': 'home_inventory',
       'kind': kindFullSystem,
@@ -149,11 +172,14 @@ class FullSystemBackup {
     }
     // ④⑤ 逐条校验：key 已知、条目归属一致、版本不高于当前库。
     // V4.2.3：白名单从「仓储域」扩为「分区覆盖域」（含 knowledge 壳分区）。
-    final validated = <InventoryDomain, Map<String, Object?>>{};
+    // V4.4.3（+42）：白名单再加 'wardrobe'（常量字符串键，不入枚举）。
+    final validated = <String, Map<String, Object?>>{};
     for (final entry in rawDomains.entries) {
       final key = '${entry.key}';
       final domain = InventoryDomain.fromId(key);
-      if (domain == null || !partitionDomains.contains(domain)) {
+      final isWardrobe = key == wardrobePartitionKey;
+      if ((domain == null && !isWardrobe) ||
+          (domain != null && !partitionDomains.contains(domain))) {
         throw ArgumentError.value(
           key,
           'domains',
@@ -165,7 +191,7 @@ class FullSystemBackup {
         throw ArgumentError.value(
           key,
           'domains',
-          '分区（${domain.label}）的数据结构不对，可能不是本应用导出的文件',
+          '分区（${domain?.label ?? key}）的数据结构不对，可能不是本应用导出的文件',
         );
       }
       final bodyMap = <String, Object?>{
@@ -175,7 +201,7 @@ class FullSystemBackup {
         throw ArgumentError.value(
           key,
           'domains',
-          '分区（${domain.label}）的数据不是本应用导出的',
+          '分区（${domain?.label ?? key}）的数据不是本应用导出的',
         );
       }
       if (bodyMap['domain'] != key) {
@@ -190,28 +216,38 @@ class FullSystemBackup {
       // 版本上限**按域独立**：knowledge.db 分域版本号（+37 起 v14），
       // 仓储两库 v14（+38 借出补丁起，v13→v14 加 loans.from_location_id）
       // ——分域版本号各自演进（台账留档）。
+      // V4.4.3（+42）：wardrobe.db 独立版本（首版 v1）。
       final maxVersion = domain == InventoryDomain.knowledge
           ? KnowledgeDatabase.version
-          : InventoryDatabase.currentSchemaVersion;
+          : isWardrobe
+              ? WardrobeDatabase.version
+              : InventoryDatabase.currentSchemaVersion;
       if (schemaVersion == null || schemaVersion > maxVersion) {
         throw ArgumentError.value(
           schemaVersion,
           'schemaVersion',
-          '分区（${domain.label}）的备份版本高于当前应用支持的数据库版本'
+          '分区（${domain?.label ?? key}）的备份版本高于当前应用支持的数据库版本'
               '（$maxVersion）',
         );
       }
-      validated[domain] = bodyMap;
+      validated[key] = bodyMap;
     }
 
     // 校验全过 → 逐域落库（delegate 单域恢复，收口全继承）。
     // 知识分区：+37 建库版真数据恢复（delegate KnowledgeDatabase.restoreBackup）；
     // 未注入 store 时维持 +36 口径——空壳跳过、带表键明确拒绝指路升级。
+    // V4.4.3（+42）：wardrobe 分区同款口径（未注入=空壳跳过/真数据拒）。
     for (final entry in validated.entries) {
-      if (!_repositories.containsKey(entry.key)) {
-        if (entry.key == InventoryDomain.knowledge &&
+      final key = entry.key;
+      final domain = InventoryDomain.fromId(key);
+      if (domain == null || !_repositories.containsKey(domain)) {
+        if (domain == InventoryDomain.knowledge &&
             _knowledgeStore != null) {
           await _knowledgeStore.restoreBackup(entry.value);
+          continue;
+        }
+        if (key == wardrobePartitionKey && _wardrobeStore != null) {
+          await _wardrobeStore.restoreBackup(entry.value);
           continue;
         }
         final extraKeys = entry.value.keys
@@ -219,19 +255,21 @@ class FullSystemBackup {
                 k != 'app' && k != 'domain' && k != 'schemaVersion')
             .toList();
         if (extraKeys.isNotEmpty) {
-          final reason = entry.key == InventoryDomain.knowledge
+          final reason = domain == InventoryDomain.knowledge
               ? '（知识库尚未建库）'
-              : '（该区域在当前应用未启用）';
+              : key == wardrobePartitionKey
+                  ? '（衣橱库尚未启用）'
+                  : '（该区域在当前应用未启用）';
           throw ArgumentError.value(
-            entry.key,
+            key,
             'domains',
-            '分区（${entry.key}）带有当前应用还不能恢复的数据$reason，'
+            '分区（${domain?.label ?? key}）带有当前应用还不能恢复的数据$reason，'
                 '请升级应用后恢复这份备份',
           );
         }
         continue; // 空壳分区：无账可恢复，跳过。
       }
-      await _repositories[entry.key]!.restoreBackup(entry.value);
+      await _repositories[domain]!.restoreBackup(entry.value);
     }
   }
 
@@ -246,6 +284,21 @@ class FullSystemBackup {
     for (final entry in rawDomains.entries) {
       final domain = InventoryDomain.fromId('${entry.key}');
       final body = entry.value;
+      // V4.4.3（+42 衣橱）：wardrobe 分区（非枚举域）单独描述。
+      if ('${entry.key}' == wardrobePartitionKey && body is Map) {
+        final b = <String, Object?>{
+          for (final e in body.entries) '${e.key}': e.value,
+        };
+        if (!b.containsKey(WardrobeDatabase.tableItems)) {
+          lines.add('衣橱：暂无数据（备份通道已就绪，衣橱启用后自动纳入）');
+        } else {
+          final itemCount = (b[WardrobeDatabase.tableItems] as List?)?.length ?? 0;
+          final outfitCount =
+              (b[WardrobeDatabase.tableOutfits] as List?)?.length ?? 0;
+          lines.add('衣橱：$itemCount 件物品 / $outfitCount 套搭配');
+        }
+        continue;
+      }
       if (domain == null || body is! Map) continue;
       lines.add(_describeDomain(domain, <String, Object?>{
         for (final e in body.entries) '${e.key}': e.value,

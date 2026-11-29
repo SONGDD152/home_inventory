@@ -91,7 +91,8 @@ void main() {
     final life = modulesOf(InventoryDomain.life);
     expect(life.map((m) => m.label), <String>['仓储', '衣橱', '餐饮']);
     expect(life[0].kind, ModuleKind.storage);
-    expect(life[1].kind, ModuleKind.building);
+    // V4.4.3（+42 衣橱模块）：衣橱占位转正（PM 开工回执）。
+    expect(life[1].kind, ModuleKind.wardrobe);
     expect(life[2].kind, ModuleKind.building);
     expect(modulesOf(InventoryDomain.knowledge), isEmpty,
         reason: '知识系统区不占底栏、无底栏模块');

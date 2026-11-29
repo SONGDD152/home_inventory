@@ -8,12 +8,14 @@ import 'data/domain.dart';
 import 'data/inventory_database.dart';
 import 'data/knowledge_database.dart';
 import 'data/report_state_store.dart';
+import 'data/wardrobe_database.dart';
 import 'domain/domain_hub.dart';
 import 'domain/domain_instance.dart';
 import 'domain/knowledge_domain_instance.dart';
 import 'domain/overview_reader.dart';
 import 'domain/reminder_source.dart';
 import 'domain/reminder_sources.dart';
+import 'domain/wardrobe_reminder_source.dart';
 import 'domain/todo_state_writer.dart';
 import 'ui/home_page.dart';
 
@@ -39,6 +41,10 @@ Future<void> main() async {
   // （schemaVersion=14，六表），种子 9 学科 + 创作表达 4 主题幂等写入。
   // 知识读写走 KnowledgeDatabase 独立接口（不塞 InventoryRepository）。
   final knowledge = KnowledgeDatabase();
+  // V4.4.3（+42 衣橱）：独立第四物理库 wardrobe.db——**不进 InventoryDomain
+  // 枚举、不注册进 hub**（顶栏分段与 partitionDomains 都是枚举注册表驱动，
+  // 加枚举值会自动多出顶栏第五栏；衣橱入口定案=生活区底栏占位转正）。
+  final wardrobe = WardrobeDatabase();
   final hub = DomainHub(
     life: life,
     work: work,
@@ -72,6 +78,9 @@ Future<void> main() async {
       // （home_page 组合根两域都接了），导出却只见生活区条目，
       // 工作区进行中/明日前瞻全部丢失（真机 2026-11-28 打回）。
       ScheduleReminderSource(work, InventoryDomain.work),
+      // V4.4.3（+42 衣橱）：衣橱催办源——日报与概览**同一份口径**
+      //（漏接=导出缺衣橱催办段，V4.1.5 同款教训）。
+      WardrobeCareReminderSource(wardrobe),
     ],
     // V4.3（+37）：日报知识段——单份跨域日报的知识系统段（有则显示）。
     knowledgeReader: knowledge,
@@ -82,6 +91,7 @@ Future<void> main() async {
     hub: hub,
     reportService: reportService,
     knowledgeStore: knowledge,
+    wardrobeStore: wardrobe,
   ));
 
   // 补生成不阻塞首帧：失败也不影响 App（日报只是附加功能）。
@@ -104,6 +114,7 @@ class HomeInventoryApp extends StatelessWidget {
     this.hub,
     this.reportService,
     this.knowledgeStore,
+    this.wardrobeStore,
   });
 
   final InventoryDatabase database;
@@ -117,6 +128,9 @@ class HomeInventoryApp extends StatelessWidget {
   /// V4.3（+37）知识库读写口（null = 知识域保持壳页）。
   final KnowledgeDatabase? knowledgeStore;
 
+  /// V4.4.3（+42）衣橱读写口（null = 衣橱模块保持占位页）。
+  final WardrobeDatabase? wardrobeStore;
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
@@ -129,6 +143,7 @@ class HomeInventoryApp extends StatelessWidget {
         hub: hub,
         reportService: reportService,
         knowledgeStore: knowledgeStore,
+        wardrobeStore: wardrobeStore,
       ),
     );
   }

@@ -23,6 +23,10 @@ class DataOverviewStats {
     this.subjectDistribution = const <String, int>{},
     this.tagDistribution = const <String, int>{},
     this.subjectFruitDistribution = const <String, Map<String, int>>{},
+    this.wardrobeTotal = 0,
+    this.wardrobeByCategory = const <String, int>{},
+    this.wardrobeBySeason = const <String, int>{},
+    this.wardrobeStaleCount = 0,
   });
 
   /// 物品总件数（生活+工作活跃物品）。
@@ -65,6 +69,18 @@ class DataOverviewStats {
   /// （学科名→{unripe/half/ripe/total}，纯本地统计）。有数据时按学科
   /// 分列三档；无数据回退到 +40 单行学科分布。
   final Map<String, Map<String, int>> subjectFruitDistribution;
+
+  /// V4.4.3（+42 衣橱）：衣橱物品总件数（未删）。
+  final int wardrobeTotal;
+
+  /// V4.4.3（+42 衣橱）：四类分布（衣服/鞋/包/配饰→件数）。
+  final Map<String, int> wardrobeByCategory;
+
+  /// V4.4.3（+42 衣橱）：季节分布（春/夏/秋/冬/四季通用→件数）。
+  final Map<String, int> wardrobeBySeason;
+
+  /// V4.4.3（+42 衣橱）：久未用件数（clean 且超 90 天未用，含从未用）。
+  final int wardrobeStaleCount;
 }
 
 /// 数据概况页：纯展示 + 刷新按钮，数据由 [loadStats] 注入。
@@ -227,6 +243,21 @@ class _DataOverviewPageState extends State<DataOverviewPage> {
             _row('标签分布', s.tagDistribution.entries
                 .map((e) => '${e.key} ${e.value}').join(' · ')),
         ]),
+        // V4.4.3（+42 衣橱）：衣橱统计区块（有数据才显示，纯本地）。
+        if (s.wardrobeTotal > 0)
+          _section('data_overview_wardrobe', '衣橱', <Widget>[
+            _row('物品总数', '${s.wardrobeTotal} 件'),
+            if (s.wardrobeByCategory.isNotEmpty)
+              _row('四类分布', s.wardrobeByCategory.entries
+                  .map((e) => '${_wardrobeGroupLabel(e.key)} ${e.value} 件')
+                  .join(' · ')),
+            if (s.wardrobeBySeason.isNotEmpty)
+              _row('季节分布', s.wardrobeBySeason.entries
+                  .map((e) => '${_wardrobeSeasonLabel(e.key)} ${e.value} 件')
+                  .join(' · ')),
+            if (s.wardrobeStaleCount > 0)
+              _row('久未用（90天+）', '${s.wardrobeStaleCount} 件'),
+          ]),
         _section('data_overview_storage', '本地存储', <Widget>[
           _row('备份文件', '${s.backupCount} 份 · ${_mb(s.backupBytes)}'),
           for (final entry in s.dbBytes.entries)
@@ -262,4 +293,25 @@ class _DataOverviewPageState extends State<DataOverviewPage> {
       '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB';
   static String _kb(int bytes) =>
       '${(bytes / 1024).toStringAsFixed(1)} KB';
+
+  /// V4.4.3（+42 衣橱）：四大类展示名（键=group 常量）。
+  static const Map<String, String> _wardrobeGroupNames = <String, String>{
+    'clothes': '衣服',
+    'shoes': '鞋',
+    'bag': '包',
+    'accessory': '配饰',
+  };
+  static String _wardrobeGroupLabel(String key) =>
+      _wardrobeGroupNames[key] ?? key;
+
+  /// V4.4.3（+42 衣橱）：季节展示名。
+  static const Map<String, String> _wardrobeSeasonNames = <String, String>{
+    'spring': '春',
+    'summer': '夏',
+    'autumn': '秋',
+    'winter': '冬',
+    'all': '四季通用',
+  };
+  static String _wardrobeSeasonLabel(String key) =>
+      _wardrobeSeasonNames[key] ?? key;
 }

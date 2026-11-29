@@ -1,3 +1,6 @@
+// ignore_for_file: deprecated_member_use
+import '../data/wardrobe_database.dart';
+
 /// V4.3.1（+38 P0-2）备份导出前完整性校验。
 ///
 /// PM 口径：导出 JSON 前先扫一遍——关键字段非空、外键指向存在；
@@ -205,11 +208,93 @@ class BackupIntegrity {
     return issues;
   }
 
+  /// V4.4.3（+42 衣橱）：衣橱备份校验——外键/空内容/枚举合法性。
+  static List<String> validateWardrobeBackup(Map<String, Object?> backup) {
+    final issues = <String>[];
+    Map<String, Object?> norm(Map<Object?, Object?> r) =>
+        <String, Object?>{for (final e in r.entries) '${e.key}': e.value};
+    List<Map<String, Object?>> rows(String key) =>
+        (backup[key] as List<Object?>? ?? const [])
+            .whereType<Map<Object?, Object?>>()
+            .map(norm)
+            .toList();
+
+    final locationRows = rows('wardrobe_locations');
+    final itemRows = rows('wardrobe_items');
+    final outfitRows = rows('wardrobe_outfits');
+    final outfitItemRows = rows('wardrobe_outfit_items');
+
+    final locationIds = locationRows.map((r) => r['id']).toSet();
+    final itemIds = itemRows.map((r) => r['id']).toSet();
+    final outfitIds = outfitRows.map((r) => r['id']).toSet();
+
+    for (var i = 0; i < locationRows.length; i++) {
+      final r = locationRows[i];
+      if (r['id'] == null) issues.add('wardrobe_locations[$i] 缺 id');
+      if ((r['name'] as String? ?? '').trim().isEmpty) {
+        issues.add('wardrobe_locations[$i]（id=${r['id']}）名称为空');
+      }
+      final parent = r['parent_id'];
+      if (parent != null && !locationIds.contains(parent)) {
+        issues.add('wardrobe_locations[$i] 的 parent_id=$parent 指向不存在的位置');
+      }
+    }
+    for (var i = 0; i < itemRows.length; i++) {
+      final r = itemRows[i];
+      if ((r['name'] as String? ?? '').trim().isEmpty) {
+        issues.add('wardrobe_items[$i]（id=${r['id']}）名称为空');
+      }
+      if (!WardrobeDatabase.categories.contains(r['category'])) {
+        issues.add('wardrobe_items[$i] 品类异常（${r['category']}）');
+      }
+      if (!WardrobeDatabase.seasons.contains(r['season'])) {
+        issues.add('wardrobe_items[$i] 季节异常（${r['season']}）');
+      }
+      if (!WardrobeDatabase.occasions.contains(r['occasion'])) {
+        issues.add('wardrobe_items[$i] 场合异常（${r['occasion']}）');
+      }
+      final status = r['status'];
+      if (status != WardrobeDatabase.statusClean &&
+          status != WardrobeDatabase.statusCare &&
+          status != WardrobeDatabase.statusWashed) {
+        issues.add('wardrobe_items[$i] 状态异常（$status）');
+      }
+      final loc = r['location_id'];
+      if (loc != null && !locationIds.contains(loc)) {
+        issues.add('wardrobe_items[$i] 的 location_id=$loc 指向不存在的位置');
+      }
+    }
+    for (var i = 0; i < outfitRows.length; i++) {
+      final r = outfitRows[i];
+      if ((r['name'] as String? ?? '').trim().isEmpty) {
+        issues.add('wardrobe_outfits[$i]（id=${r['id']}）搭配名为空');
+      }
+    }
+    for (var i = 0; i < outfitItemRows.length; i++) {
+      final r = outfitItemRows[i];
+      if (!outfitIds.contains(r['outfit_id'])) {
+        issues.add('wardrobe_outfit_items[$i] 的 outfit_id=${r['outfit_id']} 指向不存在的搭配');
+      }
+      if (!itemIds.contains(r['item_id'])) {
+        issues.add('wardrobe_outfit_items[$i] 的 item_id=${r['item_id']} 指向不存在的物品');
+      }
+    }
+    return issues;
+  }
+
   /// 校验门卫：有问题直接抛 ArgumentError（文案 = PM 口径），
   /// 调用方据此「不生成备份文件」。
-  static void ensureValid(Map<String, Object?> backup, {required bool knowledge}) {
-    final issues =
-        knowledge ? validateKnowledgeBackup(backup) : validateInventoryBackup(backup);
+  /// V4.4.3（+42）：wardrobe=true 时走衣橱校验（wardrobe 分区独立表集）。
+  static void ensureValid(Map<String, Object?> backup,
+      {required bool knowledge, bool wardrobe = false}) {
+    final List<String> issues;
+    if (wardrobe) {
+      issues = validateWardrobeBackup(backup);
+    } else {
+      issues = knowledge
+          ? validateKnowledgeBackup(backup)
+          : validateInventoryBackup(backup);
+    }
     if (issues.isEmpty) return;
     final head = issues.take(3).join('；');
     throw ArgumentError.value(

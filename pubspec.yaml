@@ -1,7 +1,7 @@
 name: home_inventory
 description: 小本本 APP 第一阶段数据层：物品位置的本地持久化。不含语音与界面。
 publish_to: none
-version: 4.4.2+41
+version: 4.4.3+42
 
 environment:
   sdk: ">=3.4.0 <4.0.0"
@@ -19,6 +19,10 @@ dependencies:
   # V4.1.4 月历阴历/节日/节气：纯 Dart 无第三方依赖，本地算不联网。
   # 依赖解析后必须 diff pubspec.lock，除本包外零变动（护 lifecycle 2.0.24 override）。
   lunar: ^1.7.9
+  # V4.4.3(+42) 衣橱：拍照/选图（PM 拍板加原生依赖）。Android 端走
+  # flutter_plugin_android_lifecycle，被 override 强制 2.0.24——
+  # 加依赖后必须 diff pubspec.lock + release 构建实测 checkReleaseAarMetadata。
+  image_picker: ^1.1.2
 
 # lifecycle 2.0.35 要求 compileSdk>=36，与 file_picker 8.3.7（android-34）包内冲突；
 # 锁定 2.0.24（compileSdk 34，硬编码）使二者一致，API 无差异。

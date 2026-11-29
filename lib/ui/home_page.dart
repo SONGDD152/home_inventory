@@ -16,13 +16,16 @@ import '../data/normalize.dart';
 import '../data/phrase_parser.dart';
 import '../data/reminder.dart';
 import '../data/reminder_repository.dart';
+import '../data/wardrobe_database.dart';
 import '../domain/domain_hub.dart';
+import '../domain/wardrobe_catalog.dart';
 import '../domain/backup_archiver.dart';
 import '../domain/full_system_backup.dart';
 import '../domain/overview_reader.dart';
 import '../domain/reminder_editor.dart';
 import '../domain/reminder_source.dart';
 import '../domain/reminder_sources.dart';
+import '../domain/wardrobe_reminder_source.dart';
 import '../domain/todo_state_writer.dart';
 import 'calibration_page.dart';
 import 'data_management_page.dart';
@@ -31,6 +34,7 @@ import 'daily_report_page.dart';
 import 'home_module.dart';
 import 'item_list_page.dart';
 import 'knowledge_page.dart';
+import 'wardrobe_page.dart';
 import 'location_list_page.dart';
 import 'loan_list_page.dart';
 import 'overview_page.dart';
@@ -57,6 +61,7 @@ class HomePage extends StatefulWidget {
     this.hub,
     this.reportService,
     this.knowledgeStore,
+    this.wardrobeStore,
   });
 
   final InventoryRepository repository;
@@ -70,6 +75,9 @@ class HomePage extends StatefulWidget {
 
   /// V4.3（+37）：知识库读写口（null = 无知识库能力，知识域保持壳页）。
   final KnowledgeDatabase? knowledgeStore;
+
+  /// V4.4.3（+42）：衣橱读写口（null = 衣橱模块保持建设中占位）。
+  final WardrobeDatabase? wardrobeStore;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -2505,6 +2513,13 @@ class _HomePageState extends State<HomePage> {
       switch (_currentModule.kind) {
         case ModuleKind.storage:
           return _storageBody();
+        case ModuleKind.wardrobe:
+          // V4.4.3（+42 衣橱）：占位转正——组合根注入 wardrobeStore 即真页，
+          // 未注入（单测/降级）保持建设中占位，不做假功能。
+          if (widget.wardrobeStore != null) {
+            return WardrobePage(store: widget.wardrobeStore!);
+          }
+          return BuildingPlaceholderPage(label: _currentModule.label);
         case ModuleKind.building:
           return BuildingPlaceholderPage(label: _currentModule.label);
       }
@@ -2583,6 +2598,30 @@ class _HomePageState extends State<HomePage> {
       tagDistribution.addAll(await store.tagDistribution());
     }
 
+    // V4.4.3（+42 衣橱）：衣橱统计段——独立 wardrobe.db，判空降级
+    //（单测/未注入组合根时全 0，不顶掉整页数字）。
+    var wardrobeTotal = 0;
+    var wardrobeStaleCount = 0;
+    final wardrobeByCategory = <String, int>{};
+    final wardrobeBySeason = <String, int>{};
+    if (widget.wardrobeStore != null) {
+      try {
+        final w = widget.wardrobeStore!;
+        wardrobeTotal = await w.totalCount();
+        final byCat = await w.countByCategory();
+        // 细类 → 四大类聚合（衣服=上装/下装/外套/连衣裙）。
+        for (final e in byCat.entries) {
+          final group = WardrobeCatalog.groupOfCategory[e.key] ?? e.key;
+          wardrobeByCategory[group] =
+              (wardrobeByCategory[group] ?? 0) + e.value;
+        }
+        wardrobeBySeason.addAll(await w.countBySeason());
+        wardrobeStaleCount = (await w.staleItems()).length;
+      } catch (_) {
+        // 衣橱库读失败：留 0，其余数字照常展示。
+      }
+    }
+
     // V4.4.1（+40 P0-1）：本页现在内嵌在概览第三签，单测/降级环境可能
     // 没有 path_provider 插件——文件统计失败时降级为 0，不顶掉整页数字。
     var backupCount = 0;
@@ -2597,6 +2636,8 @@ class _HomePageState extends State<HomePage> {
         'home_inventory.db',
         'work_inventory.db',
         'knowledge.db',
+        // V4.4.3（+42 衣橱）：第四物理库 wardrobe.db。
+        'wardrobe.db',
       ]) {
         final file = File('$dbDir${Platform.pathSeparator}$name');
         dbBytes[name] = file.existsSync() ? file.lengthSync() : 0;
@@ -2621,6 +2662,10 @@ class _HomePageState extends State<HomePage> {
       subjectDistribution: subjectDistribution,
       tagDistribution: tagDistribution,
       subjectFruitDistribution: subjectFruitDistribution,
+      wardrobeTotal: wardrobeTotal,
+      wardrobeByCategory: wardrobeByCategory,
+      wardrobeBySeason: wardrobeBySeason,
+      wardrobeStaleCount: wardrobeStaleCount,
     );
   }
 
@@ -2636,9 +2681,12 @@ class _HomePageState extends State<HomePage> {
             onRestored: _onBackupRestored,
             // V4.3.1（+38 补丁二）：组合根注入 knowledgeStore（接线教训三现）。
             knowledgeStore: widget.knowledgeStore,
+            // V4.4.3（+42 衣橱）：注入 wardrobeStore（同款接线纪律）。
+            wardrobeStore: widget.wardrobeStore,
             fullSystem: FullSystemBackup(
               repositories: _storageRepositories(),
               knowledgeStore: widget.knowledgeStore,
+              wardrobeStore: widget.wardrobeStore,
             ),
           )
         : DataManagementView(
@@ -2775,6 +2823,11 @@ class _HomePageState extends State<HomePage> {
     if (workRepo is ReminderRepository) {
       final reminders = workRepo as ReminderRepository;
       sources.add(ScheduleReminderSource(reminders, InventoryDomain.work));
+    }
+    // V4.4.3（+42 衣橱）：衣橱催办源——待洗/待擦/待理/待护超 3 天
+    // 进生活区概览（条目自动落生活区块；只读展示，处理后改状态即消失）。
+    if (widget.wardrobeStore != null) {
+      sources.add(WardrobeCareReminderSource(widget.wardrobeStore!));
     }
     return sources;
   }

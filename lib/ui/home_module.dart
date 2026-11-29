@@ -12,6 +12,9 @@ enum ModuleKind {
 
   /// 建设中占位（点进去只有一句"建设中"，不做假功能）。
   building,
+
+  /// V4.4.3（+42 衣橱）：衣橱主体（独立 wardrobe.db，不进仓储账）。
+  wardrobe,
 }
 
 /// V4.0：域内一级模块（底栏一项）。
@@ -74,7 +77,8 @@ List<DomainModule> modulesOf(InventoryDomain domain) {
           id: 'wardrobe',
           label: '衣橱',
           icon: Icons.checkroom,
-          kind: ModuleKind.building,
+          // V4.4.3（+42 衣橱模块）：占位转正（PM 开工回执「独立模块·一步到位」）。
+          kind: ModuleKind.wardrobe,
         ),
         DomainModule(
           id: 'dining',

@@ -122,8 +122,10 @@ void main() {
     expect(backup['kind'], 'full_system');
     expect(backup['formatVersion'], 1);
     final domains = backup['domains']! as Map<String, Object?>;
-    // V4.2.3（+36 终审）：三域 JSON——knowledge 空壳分区恒在（建库前）。
-    expect(domains.keys.toSet(), <String>{'life', 'work', 'knowledge'});
+    // V4.2.3（+36 终审）：knowledge 空壳分区恒在（建库前）。
+    // V4.4.3（+42 衣橱）：wardrobe 空壳分区恒在（四域 JSON）。
+    expect(domains.keys.toSet(),
+        <String>{'life', 'work', 'knowledge', 'wardrobe'});
     expect((domains['life']! as Map<String, Object?>)['domain'], 'life');
     expect((domains['work']! as Map<String, Object?>)['domain'], 'work');
     expect((domains['knowledge']! as Map<String, Object?>)['domain'],

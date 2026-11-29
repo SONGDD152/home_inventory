@@ -93,7 +93,8 @@ void main() {
     expect(life[0].kind, ModuleKind.storage);
     // V4.4.3（+42 衣橱模块）：衣橱占位转正（PM 开工回执）。
     expect(life[1].kind, ModuleKind.wardrobe);
-    expect(life[2].kind, ModuleKind.building);
+    // V4.4.5（+44 餐饮模块）：餐饮占位转正（PM 完整回执第三部分）。
+    expect(life[2].kind, ModuleKind.dining);
     expect(modulesOf(InventoryDomain.knowledge), isEmpty,
         reason: '知识系统区不占底栏、无底栏模块');
   });

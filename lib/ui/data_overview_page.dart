@@ -32,6 +32,13 @@ class DataOverviewStats {
     this.beddingByCategory = const <String, int>{},
     this.beddingBySeason = const <String, int>{},
     this.beddingStaleCount = 0,
+    // V4.4.5（+44 餐饮）：餐饮段（独立 dining.db，判空降级全 0）。
+    this.diningRecipeCount = 0,
+    this.diningIngredientTotal = 0,
+    this.diningIngredientExpiring = 0,
+    this.diningIngredientOut = 0,
+    this.diningToolBroken = 0,
+    this.diningToolToBuy = 0,
   });
 
   /// 物品总件数（生活+工作活跃物品）。
@@ -99,6 +106,24 @@ class DataOverviewStats {
 
   /// V4.4.5（+44 返工⑤）：床品久未用件数（clean 且超 90 天未按最近使用）。
   final int beddingStaleCount;
+
+  /// V4.4.5（+44 餐饮）：菜谱总数（静态数据，未删）。
+  final int diningRecipeCount;
+
+  /// V4.4.5（+44 餐饮）：食材总数（未删）。
+  final int diningIngredientTotal;
+
+  /// V4.4.5（+44 餐饮）：临期食材数（过期日期 3 天内，PM 口径）。
+  final int diningIngredientExpiring;
+
+  /// V4.4.5（+44 餐饮）：已用完食材数。
+  final int diningIngredientOut;
+
+  /// V4.4.5（+44 餐饮）：损坏待修厨具数。
+  final int diningToolBroken;
+
+  /// V4.4.5（+44 餐饮）：待采买厨具数。
+  final int diningToolToBuy;
 }
 
 /// 数据概况页：纯展示 + 刷新按钮，数据由 [loadStats] 注入。
@@ -292,6 +317,21 @@ class _DataOverviewPageState extends State<DataOverviewPage> {
                   .join(' · ')),
             if (s.beddingStaleCount > 0)
               _row('久未用（90天+）', '${s.beddingStaleCount} 件'),
+          ]),
+        // V4.4.5（+44 餐饮，PM 完整回执）：餐饮统计区块——独立 dining.db。
+        if (s.diningRecipeCount > 0 || s.diningIngredientTotal > 0)
+          _section('data_overview_dining', '餐饮', <Widget>[
+            if (s.diningRecipeCount > 0)
+              _row('菜谱', '${s.diningRecipeCount} 道'),
+            if (s.diningIngredientTotal > 0) ...<Widget>[
+              _row('食材', '${s.diningIngredientTotal} 项'
+                  '（临期 ${s.diningIngredientExpiring} · '
+                  '已用完 ${s.diningIngredientOut}）'),
+            ],
+            if (s.diningToolBroken > 0)
+              _row('损坏待修厨具', '${s.diningToolBroken} 件'),
+            if (s.diningToolToBuy > 0)
+              _row('待采买厨具', '${s.diningToolToBuy} 件'),
           ]),
         _section('data_overview_storage', '本地存储', <Widget>[
           _row('备份文件', '${s.backupCount} 份 · ${_mb(s.backupBytes)}'),

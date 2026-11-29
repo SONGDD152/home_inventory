@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'data/daily_report_service.dart';
 import 'data/domain.dart';
 import 'data/bedding_database.dart';
+import 'data/dining_database.dart';
 import 'data/inventory_database.dart';
 import 'data/knowledge_database.dart';
 import 'data/report_state_store.dart';
@@ -17,6 +18,7 @@ import 'domain/overview_reader.dart';
 import 'domain/reminder_source.dart';
 import 'domain/reminder_sources.dart';
 import 'domain/wardrobe_reminder_source.dart';
+import 'domain/dining_reminder_source.dart';
 import 'domain/todo_state_writer.dart';
 import 'ui/home_page.dart';
 
@@ -49,6 +51,9 @@ Future<void> main() async {
   // V4.4.5（+44 衣寝返工）：独立第五物理库 bedding.db——床品独立模块
   //（四类/独立位置/四态/催办/换季），与衣橱各自独立库、独立备份。
   final bedding = BeddingDatabase();
+  // V4.4.5（+44 餐饮）：独立第六物理库 dining.db——餐饮独立模块
+  //（四表：菜谱/食材/厨具/餐食记录），左抽屉四签（今日饮食默认）。
+  final dining = DiningDatabase();
   final hub = DomainHub(
     life: life,
     work: work,
@@ -86,6 +91,9 @@ Future<void> main() async {
       // **合并显示**，日报与概览**同一份口径**
       //（漏接=导出缺衣寝催办段，V4.1.5 同款教训）。
       WardrobeCareReminderSource(wardrobe, bedding),
+      // V4.4.5（+44 餐饮）餐饮催办源——临期食材 + 三类厨具催办，
+      // 日报与概览**同一份口径**（漏接=导出缺餐饮催办段，V4.1.5 同款教训）。
+      DiningReminderSource(dining),
     ],
     // V4.3（+37）：日报知识段——单份跨域日报的知识系统段（有则显示）。
     knowledgeReader: knowledge,
@@ -98,6 +106,7 @@ Future<void> main() async {
     knowledgeStore: knowledge,
     wardrobeStore: wardrobe,
     beddingStore: bedding,
+    diningStore: dining,
   ));
 
   // 补生成不阻塞首帧：失败也不影响 App（日报只是附加功能）。
@@ -122,6 +131,7 @@ class HomeInventoryApp extends StatelessWidget {
     this.knowledgeStore,
     this.wardrobeStore,
     this.beddingStore,
+    this.diningStore,
   });
 
   final InventoryDatabase database;
@@ -141,6 +151,9 @@ class HomeInventoryApp extends StatelessWidget {
   /// V4.4.5（+44 衣寝返工）床品读写口（null = 侧栏床品项置灰）。
   final BeddingDatabase? beddingStore;
 
+  /// V4.4.5（+44 餐饮）餐饮读写口（null = 餐饮模块保持占位页）。
+  final DiningDatabase? diningStore;
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
@@ -155,6 +168,7 @@ class HomeInventoryApp extends StatelessWidget {
         knowledgeStore: knowledgeStore,
         wardrobeStore: wardrobeStore,
         beddingStore: beddingStore,
+        diningStore: diningStore,
       ),
     );
   }

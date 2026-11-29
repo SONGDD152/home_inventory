@@ -1,5 +1,6 @@
 import '../data/domain.dart';
 import '../data/bedding_database.dart';
+import '../data/dining_database.dart';
 import '../data/inventory_database.dart';
 import '../data/inventory_repository.dart';
 import '../data/knowledge_database.dart';
@@ -54,11 +55,13 @@ class FullSystemBackup {
     KnowledgeDatabase? knowledgeStore,
     WardrobeDatabase? wardrobeStore,
     BeddingDatabase? beddingStore,
+    DiningDatabase? diningStore,
   })  : _repositories =
             Map<InventoryDomain, InventoryRepository>.of(repositories),
         _knowledgeStore = knowledgeStore,
         _wardrobeStore = wardrobeStore,
-        _beddingStore = beddingStore;
+        _beddingStore = beddingStore,
+        _diningStore = diningStore;
 
   final Map<InventoryDomain, InventoryRepository> _repositories;
 
@@ -74,11 +77,18 @@ class FullSystemBackup {
   /// 分区恒空壳）。床品与衣橱各自独立库、独立备份分区（PM 第五/四条）。
   final BeddingDatabase? _beddingStore;
 
+  /// V4.4.5（+44 餐饮）：餐饮读写口（null = 无餐饮能力，dining 分区恒
+  /// 空壳）。餐饮独立 dining.db、独立备份分区（PM 完整回执第三部分）。
+  final DiningDatabase? _diningStore;
+
   /// 衣橱分区键（全系统备份 JSON 的 domains 键与分区 body 的 domain 字段）。
   static const String wardrobePartitionKey = 'wardrobe';
 
   /// V4.4.5（+44）：床品分区键（非枚举域，同 wardrobe 口径）。
   static const String beddingPartitionKey = 'bedding';
+
+  /// V4.4.5（+44 餐饮）：餐饮分区键（非枚举域，同 wardrobe 口径）。
+  static const String diningPartitionKey = 'dining';
 
   /// 全系统备份的类型标识（顶层 `kind` 字段）。
   static const String kindFullSystem = 'full_system';
@@ -152,6 +162,19 @@ class FullSystemBackup {
         'schemaVersion': BeddingDatabase.version,
       };
     }
+    // V4.4.5（+44 餐饮）：dining 分区——真数据或空壳（同款口径）。
+    if (_diningStore != null) {
+      final body = await _diningStore.exportBackup();
+      BackupIntegrity.ensureValid(body,
+          knowledge: false, wardrobe: false, bedding: false, dining: true);
+      entries[diningPartitionKey] = body;
+    } else {
+      entries[diningPartitionKey] = <String, Object?>{
+        'app': 'home_inventory',
+        'domain': diningPartitionKey,
+        'schemaVersion': DiningDatabase.version,
+      };
+    }
     return <String, Object?>{
       'app': 'home_inventory',
       'kind': kindFullSystem,
@@ -203,7 +226,8 @@ class FullSystemBackup {
       final domain = InventoryDomain.fromId(key);
       final isWardrobe = key == wardrobePartitionKey;
       final isBedding = key == beddingPartitionKey;
-      if ((domain == null && !isWardrobe && !isBedding) ||
+      final isDining = key == diningPartitionKey;
+      if ((domain == null && !isWardrobe && !isBedding && !isDining) ||
           (domain != null && !partitionDomains.contains(domain))) {
         throw ArgumentError.value(
           key,
@@ -249,7 +273,9 @@ class FullSystemBackup {
               ? WardrobeDatabase.version
               : isBedding
                   ? BeddingDatabase.version
-                  : InventoryDatabase.currentSchemaVersion;
+                  : isDining
+                      ? DiningDatabase.version
+                      : InventoryDatabase.currentSchemaVersion;
       if (schemaVersion == null || schemaVersion > maxVersion) {
         throw ArgumentError.value(
           schemaVersion,
@@ -282,6 +308,10 @@ class FullSystemBackup {
           await _beddingStore.restoreBackup(entry.value);
           continue;
         }
+        if (key == diningPartitionKey && _diningStore != null) {
+          await _diningStore.restoreBackup(entry.value);
+          continue;
+        }
         final extraKeys = entry.value.keys
             .where((k) =>
                 k != 'app' && k != 'domain' && k != 'schemaVersion')
@@ -293,7 +323,9 @@ class FullSystemBackup {
                   ? '（衣橱库尚未启用）'
                   : key == beddingPartitionKey
                       ? '（床品库尚未启用）'
-                      : '（该区域在当前应用未启用）';
+                      : key == diningPartitionKey
+                          ? '（餐饮库尚未启用）'
+                          : '（该区域在当前应用未启用）';
           throw ArgumentError.value(
             key,
             'domains',
@@ -343,6 +375,27 @@ class FullSystemBackup {
         } else {
           final itemCount = (b[BeddingDatabase.tableItems] as List?)?.length ?? 0;
           lines.add('床品：$itemCount 件');
+        }
+        continue;
+      }
+      // V4.4.5（+44 餐饮）：dining 分区单独描述。
+      if ('${entry.key}' == diningPartitionKey && body is Map) {
+        final b = <String, Object?>{
+          for (final e in body.entries) '${e.key}': e.value,
+        };
+        if (!b.containsKey(DiningDatabase.tableRecipes)) {
+          lines.add('餐饮：暂无数据（备份通道已就绪，餐饮启用后自动纳入）');
+        } else {
+          final recipeCount =
+              (b[DiningDatabase.tableRecipes] as List?)?.length ?? 0;
+          final ingredientCount =
+              (b[DiningDatabase.tableIngredients] as List?)?.length ?? 0;
+          final toolCount =
+              (b[DiningDatabase.tableTools] as List?)?.length ?? 0;
+          final mealCount =
+              (b[DiningDatabase.tableMeals] as List?)?.length ?? 0;
+          lines.add('餐饮：$recipeCount 道菜谱 / $ingredientCount 项食材 / '
+              '$toolCount 件厨具 / $mealCount 条饮食记录');
         }
         continue;
       }

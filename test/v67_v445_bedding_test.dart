@@ -21,10 +21,8 @@ import 'package:home_inventory/data/wardrobe_database.dart';
 import 'package:home_inventory/domain/backup_integrity.dart';
 import 'package:home_inventory/domain/full_system_backup.dart';
 import 'package:home_inventory/domain/bedding_catalog.dart';
-import 'package:home_inventory/domain/wardrobe_catalog.dart';
 import 'package:home_inventory/domain/wardrobe_reminder_source.dart';
 import 'package:home_inventory/data/domain.dart';
-import 'package:home_inventory/data/reminder.dart';
 
 Directory _tmpDir(String tag) =>
     Directory.systemTemp.createTempSync('v67_${tag}_');

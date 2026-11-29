@@ -15,6 +15,9 @@ enum ModuleKind {
 
   /// V4.4.3（+42 衣橱）：衣橱主体（独立 wardrobe.db，不进仓储账）。
   wardrobe,
+
+  /// V4.4.5（+44 餐饮）：餐饮主体（独立 dining.db，不进仓储账）。
+  dining,
 }
 
 /// V4.0：域内一级模块（底栏一项）。
@@ -87,7 +90,9 @@ List<DomainModule> modulesOf(InventoryDomain domain) {
           id: 'dining',
           label: '餐饮',
           icon: Icons.restaurant,
-          kind: ModuleKind.building,
+          // V4.4.5（+44 餐饮模块）：占位转正（独立 dining.db 四表 +
+          // 左抽屉四签容器 DiningHubPage）。
+          kind: ModuleKind.dining,
         ),
       ];
     case InventoryDomain.work:

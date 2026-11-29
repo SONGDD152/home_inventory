@@ -1,5 +1,6 @@
 // ignore_for_file: deprecated_member_use
 import '../data/bedding_database.dart';
+import '../data/dining_database.dart';
 import '../data/wardrobe_database.dart';
 
 /// V4.3.1（+38 P0-2）备份导出前完整性校验。
@@ -288,10 +289,16 @@ class BackupIntegrity {
   /// 调用方据此「不生成备份文件」。
   /// V4.4.3（+42）：wardrobe=true 时走衣橱校验（wardrobe 分区独立表集）。
   /// V4.4.5（+44）：bedding=true 时走床品校验（bedding 分区独立表集）。
+  /// V4.4.5（+44 餐饮）：dining=true 时走餐饮校验（dining 分区独立表集）。
   static void ensureValid(Map<String, Object?> backup,
-      {required bool knowledge, bool wardrobe = false, bool bedding = false}) {
+      {required bool knowledge,
+      bool wardrobe = false,
+      bool bedding = false,
+      bool dining = false}) {
     final List<String> issues;
-    if (bedding) {
+    if (dining) {
+      issues = validateDiningBackup(backup);
+    } else if (bedding) {
       issues = validateBeddingBackup(backup);
     } else if (wardrobe) {
       issues = validateWardrobeBackup(backup);
@@ -359,6 +366,91 @@ class BackupIntegrity {
       final loc = r['location_id'];
       if (loc != null && !locationIds.contains(loc)) {
         issues.add('bedding_items[$i] 的 location_id=$loc 指向不存在的位置');
+      }
+    }
+    return issues;
+  }
+
+  /// V4.4.5（+44 餐饮）：餐饮备份校验——外键/空内容/枚举合法性。
+  /// 返回问题清单（空 = 通过）。四表：菜谱/食材/厨具/餐食记录
+  ///（meals 的 recipe_id 是**快照引用**，指向存在才算过；
+  /// 随手记 recipe_id 可空但 recipe_name 必须非空）。
+  static List<String> validateDiningBackup(Map<String, Object?> backup) {
+    final issues = <String>[];
+    Map<String, Object?> norm(Map<Object?, Object?> r) =>
+        <String, Object?>{for (final e in r.entries) '${e.key}': e.value};
+    List<Map<String, Object?>> rows(String key) =>
+        (backup[key] as List<Object?>? ?? const [])
+            .whereType<Map<Object?, Object?>>()
+            .map(norm)
+            .toList();
+
+    final recipeRows = rows(DiningDatabase.tableRecipes);
+    final ingredientRows = rows(DiningDatabase.tableIngredients);
+    final toolRows = rows(DiningDatabase.tableTools);
+    final mealRows = rows(DiningDatabase.tableMeals);
+    final recipeIds = recipeRows.map((r) => r['id']).toSet();
+
+    for (var i = 0; i < recipeRows.length; i++) {
+      final r = recipeRows[i];
+      if (r['id'] == null) issues.add('dining_recipes[$i] 缺 id');
+      if ((r['name'] as String? ?? '').trim().isEmpty) {
+        issues.add('dining_recipes[$i]（id=${r['id']}）菜名为空');
+      }
+    }
+    for (var i = 0; i < ingredientRows.length; i++) {
+      final r = ingredientRows[i];
+      if ((r['name'] as String? ?? '').trim().isEmpty) {
+        issues.add('dining_ingredients[$i]（id=${r['id']}）名称为空');
+      }
+      if (!DiningDatabase.ingredientCategories.contains(r['category'])) {
+        issues.add('dining_ingredients[$i] 品类异常（${r['category']}）');
+      }
+      final status = r['status'];
+      if (status != DiningDatabase.ingAmple &&
+          status != DiningDatabase.ingOut) {
+        issues.add('dining_ingredients[$i] 状态异常（$status）');
+      }
+      final qty = (r['quantity'] as num?)?.toInt();
+      if (qty != null && qty < 0) {
+        issues.add('dining_ingredients[$i] 数量为负（$qty）');
+      }
+    }
+    for (var i = 0; i < toolRows.length; i++) {
+      final r = toolRows[i];
+      if ((r['name'] as String? ?? '').trim().isEmpty) {
+        issues.add('dining_tools[$i]（id=${r['id']}）名称为空');
+      }
+      if (!DiningDatabase.toolCategories.contains(r['category'])) {
+        issues.add('dining_tools[$i] 品类异常（${r['category']}）');
+      }
+      final status = r['status'];
+      if (status != DiningDatabase.toolClean &&
+          status != DiningDatabase.toolWashing &&
+          status != DiningDatabase.toolWashed &&
+          status != DiningDatabase.toolBroken &&
+          status != DiningDatabase.toolBuy) {
+        issues.add('dining_tools[$i] 状态异常（$status）');
+      }
+    }
+    for (var i = 0; i < mealRows.length; i++) {
+      final r = mealRows[i];
+      final recipeId = r['recipe_id'];
+      if (recipeId != null && !recipeIds.contains(recipeId)) {
+        issues.add('dining_meals[$i] 的 recipe_id=$recipeId 指向不存在的菜谱');
+      }
+      if ((r['recipe_name'] as String? ?? '').trim().isEmpty &&
+          recipeId == null) {
+        issues.add('dining_meals[$i] 随手记缺菜名');
+      }
+      final mealType = r['meal_type'];
+      if (!DiningDatabase.mealTypes.contains(mealType)) {
+        issues.add('dining_meals[$i] 餐次异常（$mealType）');
+      }
+      final status = r['status'];
+      if (status != DiningDatabase.mealTodo &&
+          status != DiningDatabase.mealEaten) {
+        issues.add('dining_meals[$i] 状态异常（$status）');
       }
     }
     return issues;

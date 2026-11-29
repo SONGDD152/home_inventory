@@ -13,6 +13,7 @@ import '../data/inventory_repository.dart';
 import '../data/item.dart';
 import '../data/knowledge_database.dart';
 import '../data/bedding_database.dart';
+import '../data/dining_database.dart';
 import '../data/normalize.dart';
 import '../data/phrase_parser.dart';
 import '../data/reminder.dart';
@@ -27,8 +28,10 @@ import '../domain/reminder_editor.dart';
 import '../domain/reminder_source.dart';
 import '../domain/reminder_sources.dart';
 import '../domain/wardrobe_reminder_source.dart';
+import '../domain/dining_reminder_source.dart';
 import '../domain/todo_state_writer.dart';
 import 'bedding_hub_page.dart';
+import 'dining_hub_page.dart';
 import 'calibration_page.dart';
 import 'data_management_page.dart';
 import 'data_overview_page.dart';
@@ -64,6 +67,7 @@ class HomePage extends StatefulWidget {
     this.knowledgeStore,
     this.wardrobeStore,
     this.beddingStore,
+    this.diningStore,
   });
 
   final InventoryRepository repository;
@@ -84,6 +88,10 @@ class HomePage extends StatefulWidget {
   /// V4.4.5（+44 衣寝返工）：床品读写口（null = 侧栏床品项置灰、
   /// 概况床品段为 0；生产组合根必注入）。
   final BeddingDatabase? beddingStore;
+
+  /// V4.4.5（+44 餐饮）：餐饮读写口（null = 餐饮模块保持建设中占位、
+  /// 概况餐饮段为 0；生产组合根必注入）。
+  final DiningDatabase? diningStore;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -2529,6 +2537,14 @@ class _HomePageState extends State<HomePage> {
             );
           }
           return BuildingPlaceholderPage(label: _currentModule.label);
+        case ModuleKind.dining:
+          // V4.4.5（+44 餐饮模块）：底栏「餐饮」= 餐饮容器页（侧栏四签：
+          // 今日饮食/菜谱/食材库/厨具管理）；diningStore 未注入（单测/
+          // 降级）保持建设中占位。
+          if (widget.diningStore != null) {
+            return DiningHubPage(store: widget.diningStore!);
+          }
+          return BuildingPlaceholderPage(label: _currentModule.label);
         case ModuleKind.building:
           return BuildingPlaceholderPage(label: _currentModule.label);
       }
@@ -2650,6 +2666,35 @@ class _HomePageState extends State<HomePage> {
       }
     }
 
+    // V4.4.5（+44 餐饮，PM 完整回执）：餐饮统计段——独立 dining.db，
+    // 菜谱数 + 食材三态 + 厨具状态分布；判空降级同衣橱/床品。
+    var recipeCount = 0;
+    var ingredientTotal = 0;
+    var ingredientExpiring = 0;
+    var ingredientOut = 0;
+    var toolBroken = 0;
+    var toolToBuy = 0;
+    if (widget.diningStore != null) {
+      try {
+        final d = widget.diningStore!;
+        final nowMs = DateTime.now().millisecondsSinceEpoch;
+        recipeCount = (await d.recipes()).length;
+        final ingCounts = await d.ingredientStatusCounts(nowMs: nowMs);
+        final tools = await d.tools();
+        // 三态口径与 counts 同源：临期（3 天内）/已用完。
+        ingredientTotal = ingCounts.values.fold(0, (a, b) => a + b);
+        ingredientExpiring = ingCounts['soon'] ?? 0;
+        ingredientOut = ingCounts[DiningDatabase.ingOut] ?? 0;
+        toolBroken = tools
+            .where((t) => t['status'] == DiningDatabase.toolBroken)
+            .length;
+        toolToBuy =
+            tools.where((t) => t['status'] == DiningDatabase.toolBuy).length;
+      } catch (_) {
+        // 餐饮库读失败：留 0，其余数字照常展示。
+      }
+    }
+
     // V4.4.1（+40 P0-1）：本页现在内嵌在概览第三签，单测/降级环境可能
     // 没有 path_provider 插件——文件统计失败时降级为 0，不顶掉整页数字。
     var backupCount = 0;
@@ -2668,6 +2713,8 @@ class _HomePageState extends State<HomePage> {
         'wardrobe.db',
         // V4.4.5（+44 衣寝返工）：第五物理库 bedding.db。
         'bedding.db',
+        // V4.4.5（+44 餐饮）：第六物理库 dining.db。
+        'dining.db',
       ]) {
         final file = File('$dbDir${Platform.pathSeparator}$name');
         dbBytes[name] = file.existsSync() ? file.lengthSync() : 0;
@@ -2701,6 +2748,13 @@ class _HomePageState extends State<HomePage> {
       beddingByCategory: beddingByCategory,
       beddingBySeason: beddingBySeason,
       beddingStaleCount: beddingStaleCount,
+      // V4.4.5（+44 餐饮）：餐饮段（独立 dining.db）。
+      diningRecipeCount: recipeCount,
+      diningIngredientTotal: ingredientTotal,
+      diningIngredientExpiring: ingredientExpiring,
+      diningIngredientOut: ingredientOut,
+      diningToolBroken: toolBroken,
+      diningToolToBuy: toolToBuy,
     );
   }
 
@@ -2720,11 +2774,15 @@ class _HomePageState extends State<HomePage> {
             wardrobeStore: widget.wardrobeStore,
             // V4.4.5（+44 衣寝返工）：注入 beddingStore（床品独立备份区）。
             beddingStore: widget.beddingStore,
+            // V4.4.5（+44 餐饮）：注入 diningStore（餐饮独立备份区）。
+            diningStore: widget.diningStore,
             fullSystem: FullSystemBackup(
               repositories: _storageRepositories(),
               knowledgeStore: widget.knowledgeStore,
               wardrobeStore: widget.wardrobeStore,
               beddingStore: widget.beddingStore,
+              // V4.4.5（+44 餐饮）：dining 分区（四域→五域 JSON）。
+              diningStore: widget.diningStore,
             ),
           )
         : DataManagementView(
@@ -2868,6 +2926,12 @@ class _HomePageState extends State<HomePage> {
     if (widget.wardrobeStore != null) {
       sources.add(WardrobeCareReminderSource(
           widget.wardrobeStore!, widget.beddingStore));
+    }
+    // V4.4.5（+44 餐饮）：餐饮催办源——临期食材 + 三类厨具催办
+    //（待洗超1天/损坏超3天/待采买超3天）；条目自动落生活区块；
+    // 只读展示，处理后改状态即消失。
+    if (widget.diningStore != null) {
+      sources.add(DiningReminderSource(widget.diningStore!));
     }
     return sources;
   }

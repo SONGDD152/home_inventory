@@ -1336,3 +1336,13 @@ APK 存名 `home-inventory-v414.apk`，直链带 sharecode；二维码 516×516 
 - 线上核验：页面含 V4.4.5（6 处）/ versionCode=44 / 新 sha / v445 直链；V4.4.4 降历史索引首位；APK 直链线上下载 sha 逐字一致（5d10a08c…）、58,723,420 字节一致；二维码 516×516 + zxingcpp 解码校验一致。
 - 需求链：+44 衣寝+餐饮版（本版）→ 后续未排（条目≥10 分叉提示、搜索跨表落点优化、衣橱语音记账、衣橱拍照入口）。
 - **真机签=PM，AI 不代签**：+44 待 PM 逐条验收（线上核验通过后交真机）。
+
+## V4.4.6（+45）· 全局侧栏子签返工版（2026-11-30 凌晨上线）
+
+- 需求链：+44（V4.4.5）上线后 PM 真机验收截图两条齐报——左上角 ☰ 的**全局抽屉**对「衣寝」「餐饮」仍渲染「建设中」占位（V3.5 老逻辑 `_buildingTile`，+42/+44 转正时被 hub 抽屉自动打开掩盖，属「用户点得到」验收缺口二现）。按铁律升号发版（已上线版本不做同号热修）。
+- versionCode=45 / versionName=4.4.6；commit 1038756（9 文件 +192/-12）；仓储两库 v14、知识库 v16、wardrobe.db v1、bedding.db v1、dining.db v1 全部不动，纯 UI 接线返工。
+- 修复：全局抽屉对已注入库的衣寝渲染「衣橱/床品」两签、餐饮渲染「今日饮食/菜谱/食材库/厨具管理」四签（与 hub 抽屉同文案同序），点击 pop 全局抽屉 + ValueNotifier（`_wardrobeTabSignal`/`_diningTabSignal`）通知 hub 切子页；床品签 enabled 对齐 hub（beddingStore 未注入置灰）。hub 侧 BeddingHubPage/DiningHubPage 加 tabSignal 监听，收到信号 setState 切子页并 closeDrawer（防两层抽屉叠开）；ValueNotifier 同值不通知无副作用。未注入库（单测/降级）保持「建设中」占位不动（占位收敛口径不破，home_page_test 旧断言原样通过）。
+- 测试：v67 ⑪b + v68 ㉑ 两条返工锁新增（全局抽屉子签 key/信号赋值/hub 监听/closeDrawer/占位兜底）；v68 ⑮ 构造断言、v51/v53/v65/v67 四处版号锁按 4.4.6+45 改写保行数一条未删。**全量 841/841 全绿**（839 旧一条未删 + 2 新），analyze 0 error / 0 warning（11 条 info 与基线同性质）。
+- aapt2 实测：versionCode=45 versionName=4.4.6；58,739,804 字节（56.0MB）；sha256 `a421f30161a8226f268b3a5f89abb1c29f67a415bc432f2be5afff96f4168a31`；签名 c1647f33… 不变，可覆盖安装。
+- 部署：目录维持瘦身口径（v441 APK 归档 apk_archive/、页面改文字记录，直链五版 v442~v446，277M）→ 一次部署成功；线上页面核验（V4.4.6×6/sha/直链/versionCode=45 全中）+ 线上 APK 直链下载 sha 逐字一致、字节数一致；二维码 516×516 + zxingcpp 解码校验一致；下载页版本链 →45(V4.4.6)，V4.4.5 降历史索引首位。
+- **真机签=PM，AI 不代签**：+45 待 PM 验收一条（全局 ☰ 衣寝/餐饮子签直达），并续验收 +44 八条。

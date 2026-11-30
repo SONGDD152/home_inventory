@@ -1293,6 +1293,11 @@ class _DiningIngredientsPageState extends State<DiningIngredientsPage> {
         TextEditingController(text: existing?['unit'] as String? ?? '');
     final locC =
         TextEditingController(text: existing?['location'] as String? ?? '');
+    // V4.4.9（+48）：位置表选填 chips（legacy location 文本不动——
+    // 旧数据没选新位置时保存原样保留，零迁移口径）。
+    var locations = await widget.store.allLocations();
+    int? locationId = (existing?['location_id'] as num?)?.toInt();
+    final String legacyLoc = existing?['location'] as String? ?? '';
     final expireC = TextEditingController(
         text: existing?['expire_at'] != null
             ? _fmtDate((existing?['expire_at'] as num).toInt())
@@ -1399,12 +1404,57 @@ class _DiningIngredientsPageState extends State<DiningIngredientsPage> {
                   ],
                 ),
                 const SizedBox(height: 8),
-                TextField(
-                  key: const Key('dining_ing_location_field'),
-                  controller: locC,
-                  decoration: const InputDecoration(
-                      labelText: '存放位置（如：冰箱冷藏/米柜）',
-                      border: OutlineInputBorder()),
+                const Text('存放位置（选填，名称自建）',
+                    style: TextStyle(fontSize: 13, color: Colors.grey)),
+                Wrap(
+                  key: const Key('dining_ing_location_chips'),
+                  spacing: 6,
+                  children: <Widget>[
+                    ChoiceChip(
+                      label: const Text('不指定',
+                          style: TextStyle(fontSize: 12)),
+                      selected: locationId == null,
+                      onSelected: (_) =>
+                          setSheetState(() => locationId = null),
+                    ),
+                    for (final l in locations)
+                      ChoiceChip(
+                        label: Text('${l['name']}',
+                            style: const TextStyle(fontSize: 12)),
+                        selected: locationId == l['id'],
+                        onSelected: (_) => setSheetState(
+                            () => locationId = l['id'] as int),
+                      ),
+                  ],
+                ),
+                Row(
+                  children: <Widget>[
+                    TextButton.icon(
+                      key: const Key('dining_ing_location_add'),
+                      icon: const Icon(Icons.add, size: 16),
+                      label: const Text('新建位置'),
+                      onPressed: () async {
+                        final id = await _showDiningLocationCreate(
+                            context, widget.store);
+                        if (id != null) {
+                          locations = await widget.store.allLocations();
+                          setSheetState(() => locationId = id);
+                        }
+                      },
+                    ),
+                    const SizedBox(width: 8),
+                    TextButton.icon(
+                      key: const Key('dining_ing_location_manage'),
+                      icon: const Icon(Icons.settings, size: 16),
+                      label: const Text('管理位置'),
+                      onPressed: () async {
+                        await _showDiningLocationManager(
+                            context, widget.store);
+                        locations = await widget.store.allLocations();
+                        setSheetState(() {});
+                      },
+                    ),
+                  ],
                 ),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.end,
@@ -1424,6 +1474,12 @@ class _DiningIngredientsPageState extends State<DiningIngredientsPage> {
                                 ? null
                                 : DateTime.tryParse(expireC.text.trim())
                                     ?.millisecondsSinceEpoch);
+                        // 位置快照：选了新位置 = 位置名；没选 = 保留原文本
+                        //（legacy 自由文本零迁移）。
+                        final String locationSnapshot = locationId != null
+                            ? (_diningLocationNameAt(locations, locationId) ??
+                                locC.text)
+                            : legacyLoc;
                         try {
                           if (existing == null) {
                             await widget.store.addIngredient(
@@ -1432,7 +1488,8 @@ class _DiningIngredientsPageState extends State<DiningIngredientsPage> {
                               quantity: qty,
                               unit: unitC.text,
                               expireAt: expire,
-                              location: locC.text,
+                              location: locationSnapshot,
+                              locationId: locationId,
                             );
                           } else {
                             // 编辑 = 全量更新（含数量+过期日期——加量
@@ -1442,7 +1499,8 @@ class _DiningIngredientsPageState extends State<DiningIngredientsPage> {
                               quantity: qty,
                               expireAt: expire,
                               unit: unitC.text,
-                              location: locC.text,
+                              location: locationSnapshot,
+                              locationId: locationId,
                             );
                             // 名称/品类走通用编辑口径：若名称有变，
                             // 走 updateIngredientStock 之外的字段——
@@ -1671,6 +1729,10 @@ class _DiningToolsPageState extends State<DiningToolsPage> {
         TextEditingController(text: existing?['location'] as String? ?? '');
     String category =
         existing?['category'] as String? ?? DiningDatabase.toolCategories.first;
+    // V4.4.9（+48）：位置表选填 chips（legacy 文本零迁移口径同食材）。
+    var locations = await widget.store.allLocations();
+    int? locationId = (existing?['location_id'] as num?)?.toInt();
+    final String legacyLoc = existing?['location'] as String? ?? '';
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -1709,24 +1771,56 @@ class _DiningToolsPageState extends State<DiningToolsPage> {
                 ],
               ),
               const SizedBox(height: 8),
-              TextField(
-                key: const Key('dining_tool_location_field'),
-                controller: locC,
-                decoration: const InputDecoration(
-                    labelText: '位置（如：灶台/抽屉/挂钩）',
-                    border: OutlineInputBorder()),
-              ),
-              const SizedBox(height: 8),
+              const Text('位置（选填，名称自建）',
+                  style: TextStyle(fontSize: 13, color: Colors.grey)),
               Wrap(
                 key: const Key('dining_tool_location_chips'),
                 spacing: 6,
                 children: <Widget>[
-                  for (final l in DiningCatalog.toolLocations)
-                    ActionChip(
-                      label: Text(l, style: const TextStyle(fontSize: 12)),
-                      onPressed: () =>
-                          setSheetState(() => locC.text = l),
+                  ChoiceChip(
+                    label: const Text('不指定',
+                        style: TextStyle(fontSize: 12)),
+                    selected: locationId == null,
+                    onSelected: (_) =>
+                        setSheetState(() => locationId = null),
+                  ),
+                  for (final l in locations)
+                    ChoiceChip(
+                      label: Text('${l['name']}',
+                          style: const TextStyle(fontSize: 12)),
+                      selected: locationId == l['id'],
+                      onSelected: (_) => setSheetState(
+                          () => locationId = l['id'] as int),
                     ),
+                ],
+              ),
+              Row(
+                children: <Widget>[
+                  TextButton.icon(
+                    key: const Key('dining_tool_location_add'),
+                    icon: const Icon(Icons.add, size: 16),
+                    label: const Text('新建位置'),
+                    onPressed: () async {
+                      final id = await _showDiningLocationCreate(
+                          context, widget.store);
+                      if (id != null) {
+                        locations = await widget.store.allLocations();
+                        setSheetState(() => locationId = id);
+                      }
+                    },
+                  ),
+                  const SizedBox(width: 8),
+                  TextButton.icon(
+                    key: const Key('dining_tool_location_manage'),
+                    icon: const Icon(Icons.settings, size: 16),
+                    label: const Text('管理位置'),
+                    onPressed: () async {
+                      await _showDiningLocationManager(
+                          context, widget.store);
+                      locations = await widget.store.allLocations();
+                      setSheetState(() {});
+                    },
+                  ),
                 ],
               ),
               Row(
@@ -1740,12 +1834,18 @@ class _DiningToolsPageState extends State<DiningToolsPage> {
                   FilledButton(
                     key: const Key('dining_tool_save'),
                     onPressed: () async {
+                      // 位置快照：选了新位置 = 位置名；没选 = 保留原文本。
+                      final String locationSnapshot = locationId != null
+                          ? (_diningLocationNameAt(locations, locationId) ??
+                              locC.text)
+                          : legacyLoc;
                       try {
                         if (existing == null) {
                           await widget.store.addTool(
                             name: nameC.text,
                             category: category,
-                            location: locC.text,
+                            location: locationSnapshot,
+                            locationId: locationId,
                           );
                         } else {
                           // 编辑不碰状态字段。
@@ -1753,7 +1853,8 @@ class _DiningToolsPageState extends State<DiningToolsPage> {
                             existing['id'] as int,
                             name: nameC.text,
                             category: category,
-                            location: locC.text,
+                            location: locationSnapshot,
+                            locationId: locationId,
                           );
                         }
                       } on ArgumentError catch (e) {
@@ -1776,4 +1877,179 @@ class _DiningToolsPageState extends State<DiningToolsPage> {
       ),
     );
   }
+}
+
+// ---------- 位置共用弹窗（V4.4.9 +48：食材/厨具两页共用） ----------
+
+/// 位置名快照查找（选中的位置 id → 名称；找不到回退原文本）。
+String? _diningLocationNameAt(List<Map<String, Object?>> locations, int? id) {
+  if (id == null) return null;
+  for (final l in locations) {
+    if (l['id'] == id) return l['name'] as String?;
+  }
+  return null;
+}
+
+/// 新建位置小弹窗：名称自由填写（PM 口径「不要限制」）+ 上级可选。
+/// 返回新位置 id（取消返回 null）。
+Future<int?> _showDiningLocationCreate(
+    BuildContext context, DiningDatabase store) async {
+  final nameC = TextEditingController();
+  int? parentId;
+  final locations = await store.allLocations();
+  return showDialog<int>(
+    context: context,
+    builder: (dialogContext) => StatefulBuilder(
+      builder: (dialogContext, setDialogState) => AlertDialog(
+        key: const Key('dining_location_create'),
+        title: const Text('新建位置'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            TextField(
+              key: const Key('dining_location_name'),
+              controller: nameC,
+              decoration:
+                  const InputDecoration(labelText: '名称（如 冰箱冷藏/灶台）'),
+            ),
+            const SizedBox(height: 8),
+            DropdownButtonFormField<int?>(
+              initialValue: parentId,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: '挂在哪层（可选）'),
+              items: <DropdownMenuItem<int?>>[
+                const DropdownMenuItem<int?>(
+                    value: null, child: Text('顶级')),
+                for (final l in locations)
+                  DropdownMenuItem<int?>(
+                    value: l['id'] as int,
+                    child: Text('${l['name']}'),
+                  ),
+              ],
+              onChanged: (v) => setDialogState(() => parentId = v),
+            ),
+          ],
+        ),
+        actions: <Widget>[
+          TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('取消')),
+          FilledButton(
+            key: const Key('dining_location_save'),
+            onPressed: () async {
+              try {
+                final id =
+                    await store.addLocation(nameC.text, parentId: parentId);
+                if (dialogContext.mounted) Navigator.pop(dialogContext, id);
+              } on ArgumentError catch (e) {
+                if (dialogContext.mounted) {
+                  ScaffoldMessenger.of(dialogContext).showSnackBar(
+                      SnackBar(content: Text('${e.message}')));
+                }
+              }
+            },
+            child: const Text('保存'),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+/// 位置管理弹窗：列表 + 新增 + 删除（占用拦截文案走数据层）。
+Future<void> _showDiningLocationManager(
+    BuildContext context, DiningDatabase store) async {
+  await showDialog<void>(
+    context: context,
+    builder: (dialogContext) => StatefulBuilder(
+      builder: (dialogContext, setDialogState) {
+        final nameC = TextEditingController();
+        return FutureBuilder<List<Map<String, Object?>>>(
+          future: store.allLocations(),
+          builder: (futureContext, snap) {
+            final locations =
+                snap.data ?? const <Map<String, Object?>>[];
+            return AlertDialog(
+              key: const Key('dining_location_manager'),
+              title: const Text('位置管理'),
+              content: SizedBox(
+                width: double.maxFinite,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: TextField(
+                            key: const Key('dining_location_manager_name'),
+                            controller: nameC,
+                            decoration: const InputDecoration(
+                                labelText: '新位置名称', isDense: true),
+                          ),
+                        ),
+                        IconButton(
+                          key: const Key('dining_location_manager_add'),
+                          icon: const Icon(Icons.add),
+                          tooltip: '新增',
+                          onPressed: () async {
+                            try {
+                              await store.addLocation(nameC.text);
+                              nameC.clear();
+                              setDialogState(() {});
+                            } on ArgumentError catch (e) {
+                              ScaffoldMessenger.of(dialogContext)
+                                  .showSnackBar(SnackBar(
+                                      content: Text('${e.message}')));
+                            }
+                          },
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Flexible(
+                      child: ListView(
+                        shrinkWrap: true,
+                        children: <Widget>[
+                          for (final l in locations)
+                            ListTile(
+                              key: Key('dining_location_row_${l['id']}'),
+                              dense: true,
+                              title: Text('${l['name']}',
+                                  style: const TextStyle(fontSize: 14)),
+                              trailing: IconButton(
+                                key: Key('dining_location_del_${l['id']}'),
+                                icon: const Icon(Icons.delete_outline,
+                                    size: 20),
+                                tooltip: '删除',
+                                onPressed: () async {
+                                  try {
+                                    await store
+                                        .deleteLocation(l['id'] as int);
+                                    setDialogState(() {});
+                                  } on ArgumentError catch (e) {
+                                    ScaffoldMessenger.of(dialogContext)
+                                        .showSnackBar(SnackBar(
+                                            content:
+                                                Text('${e.message}')));
+                                  }
+                                },
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: <Widget>[
+                TextButton(
+                    onPressed: () => Navigator.pop(dialogContext),
+                    child: const Text('完成')),
+              ],
+            );
+          },
+        );
+      },
+    ),
+  );
 }

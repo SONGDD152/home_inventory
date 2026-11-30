@@ -35,7 +35,7 @@ class BeddingDatabase {
   final String? _injectedPath;
 
   /// bedding.db 专用 schema 版本（分域版本号独立演进）。
-  static const int version = 1;
+  static const int version = 2;
 
   /// 库文件名（bedding 域不入 [InventoryDomain] 枚举、不注册 hub，
   /// 与 wardrobe 同口径：独立大模块「衣寝」的子库）。
@@ -130,6 +130,7 @@ class BeddingDatabase {
         'category TEXT NOT NULL, '
         'season TEXT NOT NULL, '
         'location_id INTEGER, '
+        'photo_path TEXT, '
         'status TEXT NOT NULL, '
         'status_changed_at INTEGER NOT NULL, '
         'last_used_at INTEGER, '
@@ -144,7 +145,16 @@ class BeddingDatabase {
   }
 
   Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
-    // bedding.db 首版即 1；后续版本在此逐版追加（迁移前探表）。
+    // V4.4.9（+48）：v1→v2 床品照片列。ALTER 前探表（V3.11 同款模式：
+    // 测试手造极简 legacy 库可能没有这张表/这列，探过再改，不硬炸）。
+    if (oldVersion < 2) {
+      final tableInfo = await db.rawQuery('PRAGMA table_info($tableItems)');
+      final hasPhoto =
+          tableInfo.any((c) => c['name'] == 'photo_path');
+      if (tableInfo.isNotEmpty && !hasPhoto) {
+        await db.execute('ALTER TABLE $tableItems ADD COLUMN photo_path TEXT');
+      }
+    }
   }
 
   // ---------- 位置（独立树，三层封顶：如 床 → 第二层 → 左格） ----------
@@ -209,12 +219,13 @@ class BeddingDatabase {
 
   // ---------- 床品条目 ----------
 
-  /// 新增床品。校验：品类/季节白名单、位置存在。
+  /// 新增床品。校验：品类/季节白名单、位置存在。照片可选（相对文件名）。
   Future<int> addItem({
     required String name,
     required String category,
     required String season,
     int? locationId,
+    String? photoPath,
   }) async {
     final db = await open();
     if (name.trim().isEmpty) throw ArgumentError('名称不能为空');
@@ -235,6 +246,7 @@ class BeddingDatabase {
       'category': category,
       'season': season,
       'location_id': locationId,
+      'photo_path': photoPath,
       'status': statusClean,
       'status_changed_at': now,
       'last_used_at': null,
@@ -247,11 +259,13 @@ class BeddingDatabase {
 
   /// 编辑床品（+44 返工②同款教训：建完必须能改，不留孤儿方法）。
   /// 不改状态，改状态走 [setItemStatus]——流转记录不丢。
+  /// photoPath 一并写入（表单恒传当前值：没选=清空，选了=落新值）。
   Future<void> updateItem(int id, {
     required String name,
     required String category,
     required String season,
     int? locationId,
+    String? photoPath,
   }) async {
     final db = await open();
     if (name.trim().isEmpty) throw ArgumentError('名称不能为空');
@@ -264,6 +278,7 @@ class BeddingDatabase {
       'category': category,
       'season': season,
       'location_id': locationId,
+      'photo_path': photoPath,
       'updated_at': DateTime.now().millisecondsSinceEpoch,
     }, where: 'id = ?', whereArgs: <Object?>[id]);
   }

@@ -1,6 +1,10 @@
 // ignore_for_file: deprecated_member_use
 // Flutter 3.50 将 material.dart 标记为 deprecated，Material 组件本版本仍可用。
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../data/bedding_database.dart';
 import '../domain/bedding_catalog.dart';
@@ -35,10 +39,23 @@ class _BeddingPageState extends State<BeddingPage> {
   String? _seasonHint;
   bool _showSeasonHint = false;
 
+  String? _docsPath;
+
   @override
   void initState() {
     super.initState();
     _reload();
+    _ensureDocsPath();
+  }
+
+  Future<void> _ensureDocsPath() async {
+    try {
+      final docs = await getApplicationDocumentsDirectory();
+      if (!mounted) return;
+      setState(() => _docsPath = docs.path);
+    } catch (_) {
+      // 降级：路径拿不到就不显示缩略图（照片字段不受影响）。
+    }
   }
 
   Future<void> _reload() async {
@@ -49,6 +66,54 @@ class _BeddingPageState extends State<BeddingPage> {
       _items = items;
       _locations = locations;
     });
+  }
+
+  // ---------- 照片（可选，V4.4.9 PM 反馈补入口）：相册选图 → 复制到应用文档目录 → 存相对文件名 ----------
+
+  Future<String?> _pickPhoto() async {
+    try {
+      final picker = ImagePicker();
+      final x = await picker.pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 1200,
+        imageQuality: 80,
+      );
+      if (x == null) return null;
+      final docs = await getApplicationDocumentsDirectory();
+      final dir = Directory('${docs.path}/bedding_photos');
+      if (!dir.existsSync()) dir.createSync(recursive: true);
+      final name = 'b_${DateTime.now().millisecondsSinceEpoch}.jpg';
+      await File(x.path).copy('${dir.path}/$name');
+      return name;
+    } catch (_) {
+      return null; // 降级：无相册权限/取消 → 不带照片保存。
+    }
+  }
+
+  File? _photoFile(String? relativeName) {
+    if (relativeName == null || relativeName.isEmpty) return null;
+    final docs = _docsPath;
+    if (docs == null) return null;
+    return File('$docs/bedding_photos/$relativeName');
+  }
+
+  /// 缩略图（照片/占位两态；渲染口径与衣橱 _thumb 一致）。
+  Widget _beddingThumb(Map<String, Object?> it, {double size = 44}) {
+    final photo = _photoFile(it['photo_path'] as String?);
+    final hasPhoto = photo != null && photo.existsSync();
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(6),
+      child: hasPhoto
+          ? Image.file(photo, width: size, height: size,
+              fit: BoxFit.cover,
+              key: Key('bedding_photo_img_${it['id']}'))
+          : Container(
+              width: size,
+              height: size,
+              color: Colors.grey.withAlpha(40),
+              child: Icon(Icons.bed, size: size * 0.5, color: Colors.grey),
+            ),
+    );
   }
 
   List<Map<String, Object?>> get _filteredItems => _items.where((it) {
@@ -240,6 +305,8 @@ class _BeddingPageState extends State<BeddingPage> {
     final category = it['category'] as String;
     return ListTile(
       key: Key('bedding_item_card_$id'),
+      // V4.4.9：列表带照片缩略图（没照片显示占位图标）。
+      leading: _beddingThumb(it),
       onLongPress: () => _confirmDeleteItem(it),
       // +44 返工②同款：点卡片进详情（详情带编辑入口，不留只读）。
       onTap: () => _showItemDetail(it, nowMs),
@@ -333,6 +400,24 @@ class _BeddingPageState extends State<BeddingPage> {
               const Text('床品详情',
                   style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
               const SizedBox(height: 10),
+              // V4.4.9：详情带照片（有照片显示，无照片不占位）。
+              if (((it['photo_path'] as String?) ?? '').isNotEmpty &&
+                  (_photoFile(it['photo_path'] as String?)
+                          ?.existsSync() ??
+                      false))
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: Image.file(
+                      _photoFile(it['photo_path'] as String?)!,
+                      width: 96,
+                      height: 96,
+                      fit: BoxFit.cover,
+                      key: Key('bedding_detail_photo_$id'),
+                    ),
+                  ),
+                ),
               _detailRow('名称', '${it['name']}'),
               _detailRow('品类',
                   BeddingCatalog.categoryLabels[category] ?? category),
@@ -407,6 +492,9 @@ class _BeddingPageState extends State<BeddingPage> {
         BeddingDatabase.categories.first;
     String season = existing?['season'] as String? ?? 'all';
     int? locationId = (existing?['location_id'] as num?)?.toInt();
+    // V4.4.9（+48 PM 反馈「记一件床品没有添加照片的位置」）：表单带照片入口。
+    String? photoName = existing?['photo_path'] as String?;
+    if (photoName != null && photoName.isEmpty) photoName = null;
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -464,6 +552,36 @@ class _BeddingPageState extends State<BeddingPage> {
                   ],
                 ),
                 const SizedBox(height: 8),
+                // 照片（可选）：相册选图 → 应用内档；口径与衣橱同款。
+                Row(
+                  children: <Widget>[
+                    GestureDetector(
+                      key: const Key('bedding_photo_pick'),
+                      onTap: () async {
+                        final name = await _pickPhoto();
+                        if (name != null) {
+                          setSheetState(() => photoName = name);
+                        }
+                      },
+                      child: Container(
+                        width: 56,
+                        height: 56,
+                        decoration: BoxDecoration(
+                          border: Border.all(color: Colors.grey),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: photoName == null
+                            ? const Icon(Icons.photo, color: Colors.grey)
+                            : const Icon(Icons.check, color: Colors.green),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    const Expanded(
+                      child: Text('照片（可选）：相册选一张，存应用内不联网',
+                          style: TextStyle(fontSize: 12, color: Colors.grey)),
+                    ),
+                  ],
+                ),
                 const Text('位置（独立位置体系，与衣橱/仓储隔离）',
                     style: TextStyle(fontSize: 13, color: Colors.grey)),
                 Wrap(
@@ -505,6 +623,7 @@ class _BeddingPageState extends State<BeddingPage> {
                               category: category,
                               season: season,
                               locationId: locationId,
+                              photoPath: photoName,
                             );
                           } else {
                             // 编辑不碰状态字段——流转记录不丢。
@@ -514,6 +633,7 @@ class _BeddingPageState extends State<BeddingPage> {
                               category: category,
                               season: season,
                               locationId: locationId,
+                              photoPath: photoName,
                             );
                           }
                         } on ArgumentError catch (e) {

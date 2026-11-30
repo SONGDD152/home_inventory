@@ -38,6 +38,8 @@ import 'full_system_backup_panel.dart';
 ///   V4.3.1（+38 补丁二）：组合根注入 knowledgeStore 后按钮解锁，
 ///   走知识库自己的导出/恢复接口；未注入时保持置灰提示（单测形态）；
 /// - 日报导出**不归本签**（日报走自己的导出按钮）。
+/// - V4.4.9（+48）：知识/衣橱/床品/餐饮四区备份按钮从「分享」单通道
+///   升级为生活/工作区同款双通道（点击=保存到手机 SAF / 长按=分享）。
 ///
 /// 写边界：本视图由组合根构建并注入概览页（概览只收 Widget 不持仓储），
 /// 全部写操作走各区块既有链路（BackupActions/FullSystemBackupPanel），
@@ -199,6 +201,76 @@ class _DataManagementViewState extends State<DataManagementView> {
     }
     if (!mounted) return;
     setState(() => _busy = false);
+  }
+
+  // ---- 四库区（知识/衣橱/床品/餐饮）：备份保存到手机（V4.4.9） ----
+  // PM 真机反馈（2026-11-30）：四区备份只能分享、不能导出到手机——
+  // 与生活/工作区分区备份对齐：点击=保存到手机（SAF），长按=分享给好友。
+
+  /// 四库区备份文件名（与 BackupActions._backupFileName 同款：带区名，
+  /// 分库后一份备份就是一个区，文件名必须能分清是哪本账）。
+  String _moduleBackupFileName(String label, DateTime now) {
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '小本本-$label-'
+        '${now.year}${two(now.month)}${two(now.day)}_'
+        '${two(now.hour)}${two(now.minute)}${two(now.second)}.json';
+  }
+
+  /// 四库区备份保存到手机（点击备份按钮）：导出 JSON → 系统保存对话框。
+  /// 用户取消（SAF 自带取消）静默；失败明确提示并指路长按分享。
+  Future<void> _saveModuleBackup(
+      String label, Future<Map<String, Object?>> Function() export) async {
+    setState(() => _busy = true);
+    try {
+      final backup = await export();
+      final backupJson = jsonEncode(backup);
+      final bytes = Uint8List.fromList(utf8.encode(backupJson));
+      final fileName = _moduleBackupFileName(label, DateTime.now());
+      final saved = await _gateway.saveBytesToDevice(fileName, bytes);
+      if (!mounted) return;
+      if (saved == null) {
+        setState(() => _busy = false);
+        return; // 用户取消：静默。
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content:
+              Text('已保存：$fileName · ${backupSizeHint(bytes.length)}'),
+        ),
+      );
+    } catch (_) {
+      // 兜住 Error + Exception（口径同分区导出：失败必须明确提示）。
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('无法保存，请改用分享（长按备份按钮）')),
+      );
+    }
+    if (!mounted) return;
+    setState(() => _busy = false);
+  }
+
+  Future<void> _saveKnowledgeBackup() async {
+    final store = widget.knowledgeStore;
+    if (store == null) return;
+    await _saveModuleBackup('知识', store.exportBackup);
+  }
+
+  Future<void> _saveWardrobeBackup() async {
+    final store = widget.wardrobeStore;
+    if (store == null) return;
+    await _saveModuleBackup('衣橱', store.exportBackup);
+  }
+
+  Future<void> _saveBeddingBackup() async {
+    final store = widget.beddingStore;
+    if (store == null) return;
+    await _saveModuleBackup('床品', store.exportBackup);
+  }
+
+  Future<void> _saveDiningBackup() async {
+    final store = widget.diningStore;
+    if (store == null) return;
+    await _saveModuleBackup('餐饮', store.exportBackup);
   }
 
   // ---- 区块构建 ----
@@ -601,15 +673,21 @@ class _DataManagementViewState extends State<DataManagementView> {
                       // V4.3.2（+39 真机打回）：PM 反馈「知识区备份按钮颜色不对」
                       // ——与分区「导出备份」口径对齐（FilledButton.tonalIcon
                       // 浅绿填充）；恢复按钮仍与其他区「恢复备份」同款描边。
-                      child: FilledButton.tonalIcon(
-                        key: Key(widget.knowledgeStore != null
-                            ? 'data_knowledge_backup'
-                            : 'data_knowledge_backup_disabled'),
-                        onPressed: (widget.knowledgeStore != null && !_busy)
+                      // V4.4.9：点击=保存到手机，长按=分享（生活/工作区同款双通道）。
+                      child: GestureDetector(
+                        onLongPress: (widget.knowledgeStore != null && !_busy)
                             ? _shareKnowledgeBackup
                             : null,
-                        icon: const Icon(Icons.ios_share),
-                        label: const Text('知识备份'),
+                        child: FilledButton.tonalIcon(
+                          key: Key(widget.knowledgeStore != null
+                              ? 'data_knowledge_backup'
+                              : 'data_knowledge_backup_disabled'),
+                          onPressed: (widget.knowledgeStore != null && !_busy)
+                              ? _saveKnowledgeBackup
+                              : null,
+                          icon: const Icon(Icons.ios_share),
+                          label: const Text('知识备份'),
+                        ),
                       ),
                     ),
                     const SizedBox(width: 12),
@@ -635,6 +713,15 @@ class _DataManagementViewState extends State<DataManagementView> {
                       textAlign: TextAlign.center,
                       style: TextStyle(fontSize: 12, color: Colors.grey),
                     ),
+                  )
+                else
+                  const Padding(
+                    padding: EdgeInsets.only(top: 6),
+                    child: Text(
+                      '点击备份=保存到手机 · 长按=分享给好友',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 12, color: Colors.grey),
+                    ),
                   ),
               ],
             ),
@@ -655,15 +742,21 @@ class _DataManagementViewState extends State<DataManagementView> {
                 Row(
                   children: <Widget>[
                     Expanded(
-                      child: FilledButton.tonalIcon(
-                        key: Key(widget.wardrobeStore != null
-                            ? 'data_wardrobe_backup'
-                            : 'data_wardrobe_backup_disabled'),
-                        onPressed: (widget.wardrobeStore != null && !_busy)
+                      // V4.4.9：点击=保存到手机，长按=分享（生活/工作区同款双通道）。
+                      child: GestureDetector(
+                        onLongPress: (widget.wardrobeStore != null && !_busy)
                             ? _shareWardrobeBackup
                             : null,
-                        icon: const Icon(Icons.ios_share),
-                        label: const Text('衣橱备份'),
+                        child: FilledButton.tonalIcon(
+                          key: Key(widget.wardrobeStore != null
+                              ? 'data_wardrobe_backup'
+                              : 'data_wardrobe_backup_disabled'),
+                          onPressed: (widget.wardrobeStore != null && !_busy)
+                              ? _saveWardrobeBackup
+                              : null,
+                          icon: const Icon(Icons.ios_share),
+                          label: const Text('衣橱备份'),
+                        ),
                       ),
                     ),
                     const SizedBox(width: 12),
@@ -689,6 +782,15 @@ class _DataManagementViewState extends State<DataManagementView> {
                       textAlign: TextAlign.center,
                       style: TextStyle(fontSize: 12, color: Colors.grey),
                     ),
+                  )
+                else
+                  const Padding(
+                    padding: EdgeInsets.only(top: 6),
+                    child: Text(
+                      '点击备份=保存到手机 · 长按=分享给好友',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 12, color: Colors.grey),
+                    ),
                   ),
               ],
             ),
@@ -709,15 +811,21 @@ class _DataManagementViewState extends State<DataManagementView> {
                 Row(
                   children: <Widget>[
                     Expanded(
-                      child: FilledButton.tonalIcon(
-                        key: Key(widget.beddingStore != null
-                            ? 'data_bedding_backup'
-                            : 'data_bedding_backup_disabled'),
-                        onPressed: (widget.beddingStore != null && !_busy)
+                      // V4.4.9：点击=保存到手机，长按=分享（生活/工作区同款双通道）。
+                      child: GestureDetector(
+                        onLongPress: (widget.beddingStore != null && !_busy)
                             ? _shareBeddingBackup
                             : null,
-                        icon: const Icon(Icons.ios_share),
-                        label: const Text('床品备份'),
+                        child: FilledButton.tonalIcon(
+                          key: Key(widget.beddingStore != null
+                              ? 'data_bedding_backup'
+                              : 'data_bedding_backup_disabled'),
+                          onPressed: (widget.beddingStore != null && !_busy)
+                              ? _saveBeddingBackup
+                              : null,
+                          icon: const Icon(Icons.ios_share),
+                          label: const Text('床品备份'),
+                        ),
                       ),
                     ),
                     const SizedBox(width: 12),
@@ -743,6 +851,15 @@ class _DataManagementViewState extends State<DataManagementView> {
                       textAlign: TextAlign.center,
                       style: TextStyle(fontSize: 12, color: Colors.grey),
                     ),
+                  )
+                else
+                  const Padding(
+                    padding: EdgeInsets.only(top: 6),
+                    child: Text(
+                      '点击备份=保存到手机 · 长按=分享给好友',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 12, color: Colors.grey),
+                    ),
                   ),
               ],
             ),
@@ -763,15 +880,21 @@ class _DataManagementViewState extends State<DataManagementView> {
                 Row(
                   children: <Widget>[
                     Expanded(
-                      child: FilledButton.tonalIcon(
-                        key: Key(widget.diningStore != null
-                            ? 'data_dining_backup'
-                            : 'data_dining_backup_disabled'),
-                        onPressed: (widget.diningStore != null && !_busy)
+                      // V4.4.9：点击=保存到手机，长按=分享（生活/工作区同款双通道）。
+                      child: GestureDetector(
+                        onLongPress: (widget.diningStore != null && !_busy)
                             ? _shareDiningBackup
                             : null,
-                        icon: const Icon(Icons.ios_share),
-                        label: const Text('餐饮备份'),
+                        child: FilledButton.tonalIcon(
+                          key: Key(widget.diningStore != null
+                              ? 'data_dining_backup'
+                              : 'data_dining_backup_disabled'),
+                          onPressed: (widget.diningStore != null && !_busy)
+                              ? _saveDiningBackup
+                              : null,
+                          icon: const Icon(Icons.ios_share),
+                          label: const Text('餐饮备份'),
+                        ),
                       ),
                     ),
                     const SizedBox(width: 12),
@@ -794,6 +917,15 @@ class _DataManagementViewState extends State<DataManagementView> {
                     padding: EdgeInsets.only(top: 6),
                     child: Text(
                       '餐饮模块启用后开放',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 12, color: Colors.grey),
+                    ),
+                  )
+                else
+                  const Padding(
+                    padding: EdgeInsets.only(top: 6),
+                    child: Text(
+                      '点击备份=保存到手机 · 长按=分享给好友',
                       textAlign: TextAlign.center,
                       style: TextStyle(fontSize: 12, color: Colors.grey),
                     ),

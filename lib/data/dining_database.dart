@@ -36,7 +36,8 @@ class DiningDatabase {
   final String? _injectedPath;
 
   /// dining.db 专用 schema 版本（分域版本号独立演进）。
-  static const int version = 1;
+  /// V4.4.9（+48）：v2 = 位置表（dining_locations）+ 食材/厨具 location_id。
+  static const int version = 2;
 
   /// 库文件名（dining 域不入 [InventoryDomain] 枚举、不注册 hub，
   /// 与 wardrobe/bedding 同口径）。
@@ -130,9 +131,13 @@ class DiningDatabase {
   static const String tableTools = 'dining_tools';
   static const String tableMeals = 'dining_meals';
 
-  /// 四表固定顺序（备份/恢复/行数统计共用；外键先主后从：菜谱→食材→
-  /// 厨具→餐食记录）。
+  /// V4.4.9（+48）：位置表（食材/厨具共用一个位置体系）。
+  static const String tableLocations = 'dining_locations';
+
+  /// 五表固定顺序（备份/恢复/行数统计共用；外键先主后从：
+  /// 位置 → 菜谱 → 食材 → 厨具 → 餐食记录）。
   static const List<String> tablesInBackupOrder = <String>[
+    tableLocations,
     tableRecipes,
     tableIngredients,
     tableTools,
@@ -142,6 +147,16 @@ class DiningDatabase {
   // ---------- 建表 ----------
 
   Future<void> _onCreate(Database db, int newVersion) async {
+    // V4.4.9（+48）：位置表（结构同 bedding_locations：自由名称+可选上级）。
+    await db.execute('CREATE TABLE IF NOT EXISTS $tableLocations ('
+        'id INTEGER PRIMARY KEY AUTOINCREMENT, '
+        'name TEXT NOT NULL, '
+        'parent_id INTEGER, '
+        'is_deleted INTEGER NOT NULL DEFAULT 0, '
+        'deleted_at INTEGER, '
+        'created_at INTEGER NOT NULL)');
+    await db.execute('CREATE INDEX IF NOT EXISTS idx_dloc_parent '
+        'ON $tableLocations(parent_id)');
     await db.execute('CREATE TABLE IF NOT EXISTS $tableRecipes ('
         'id INTEGER PRIMARY KEY AUTOINCREMENT, '
         'name TEXT NOT NULL, '
@@ -166,6 +181,7 @@ class DiningDatabase {
         'unit TEXT NOT NULL DEFAULT \'\', '
         'expire_at INTEGER, '
         'location TEXT NOT NULL DEFAULT \'\', '
+        'location_id INTEGER, '
         'status TEXT NOT NULL, '
         'is_deleted INTEGER NOT NULL DEFAULT 0, '
         'deleted_at INTEGER, '
@@ -176,6 +192,7 @@ class DiningDatabase {
         'name TEXT NOT NULL, '
         'category TEXT NOT NULL, '
         'location TEXT NOT NULL DEFAULT \'\', '
+        'location_id INTEGER, '
         'status TEXT NOT NULL, '
         'status_changed_at INTEGER NOT NULL, '
         'is_deleted INTEGER NOT NULL DEFAULT 0, '
@@ -201,7 +218,24 @@ class DiningDatabase {
   }
 
   Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
-    // dining.db 首版即 1；后续版本在此逐版追加（迁移前探表）。
+    // V4.4.9（+48）：v1→v2 位置表 + 食材/厨具 location_id 列。
+    // 迁移前探表/探列（V3.11 同款模式：手造 legacy 库不硬炸）。
+    if (oldVersion < 2) {
+      await db.execute('CREATE TABLE IF NOT EXISTS $tableLocations ('
+          'id INTEGER PRIMARY KEY AUTOINCREMENT, '
+          'name TEXT NOT NULL, '
+          'parent_id INTEGER, '
+          'is_deleted INTEGER NOT NULL DEFAULT 0, '
+          'deleted_at INTEGER, '
+          'created_at INTEGER NOT NULL)');
+      for (final table in <String>[tableIngredients, tableTools]) {
+        final tableInfo = await db.rawQuery('PRAGMA table_info($table)');
+        final hasCol = tableInfo.any((c) => c['name'] == 'location_id');
+        if (tableInfo.isNotEmpty && !hasCol) {
+          await db.execute('ALTER TABLE $table ADD COLUMN location_id INTEGER');
+        }
+      }
+    }
   }
 
   /// 本地日 0 点（「今日饮食」的日期基准，与产品口径同源）。
@@ -345,10 +379,77 @@ class DiningDatabase {
         .toList();
   }
 
+  // ---------- 位置（V4.4.9 +48：食材/厨具共用；自由名称+可选上级） ----------
+
+  /// 新增位置。名称自由填写（PM 口径「不要限制，自己建名称」）。
+  Future<int> addLocation(String name, {int? parentId}) async {
+    final db = await open();
+    if (name.trim().isEmpty) {
+      throw ArgumentError('位置名称不能为空');
+    }
+    if (parentId != null) {
+      final parent = await db.query(tableLocations,
+          where: 'id = ?', whereArgs: <Object?>[parentId], limit: 1);
+      if (parent.isEmpty || (parent.first['is_deleted'] as int) == 1) {
+        throw ArgumentError('上级位置不存在或已删除');
+      }
+    }
+    return db.insert(tableLocations, <String, Object?>{
+      'name': name.trim(),
+      'parent_id': parentId,
+      'is_deleted': 0,
+      'created_at': DateTime.now().millisecondsSinceEpoch,
+    });
+  }
+
+  /// 编辑位置名称。
+  Future<void> updateLocationName(int id, String name) async {
+    final db = await open();
+    if (name.trim().isEmpty) {
+      throw ArgumentError('位置名称不能为空');
+    }
+    await db.update(tableLocations, <String, Object?>{'name': name.trim()},
+        where: 'id = ?', whereArgs: <Object?>[id]);
+  }
+
+  /// 软删位置：有子位置或挂有食材/厨具时拒绝（先清空再删）。
+  Future<void> deleteLocation(int id) async {
+    final db = await open();
+    final children = await db.query(tableLocations,
+        where: 'parent_id = ? AND is_deleted = 0',
+        whereArgs: <Object?>[id], limit: 1);
+    if (children.isNotEmpty) {
+      throw ArgumentError('该位置下还有子位置，先处理子位置再删除');
+    }
+    final ings = await db.query(tableIngredients,
+        where: 'location_id = ? AND is_deleted = 0',
+        whereArgs: <Object?>[id], limit: 1);
+    if (ings.isNotEmpty) {
+      throw ArgumentError('该位置下还有食材，先移走食材再删除');
+    }
+    final tools = await db.query(tableTools,
+        where: 'location_id = ? AND is_deleted = 0',
+        whereArgs: <Object?>[id], limit: 1);
+    if (tools.isNotEmpty) {
+      throw ArgumentError('该位置下还有厨具，先移走厨具再删除');
+    }
+    await db.update(tableLocations,
+        <String, Object?>{'is_deleted': 1, 'deleted_at': DateTime.now().millisecondsSinceEpoch},
+        where: 'id = ?', whereArgs: <Object?>[id]);
+  }
+
+  /// 全部未删位置。
+  Future<List<Map<String, Object?>>> allLocations() async {
+    final db = await open();
+    return db.query(tableLocations,
+        where: 'is_deleted = 0', orderBy: 'created_at ASC, id ASC');
+  }
+
   // ---------- 食材库 ----------
 
   /// 新增食材。校验：品类白名单、数量≥0；有数量时过期日期必填
   ///（PM 口径「加量必须改过期日期」）。
+  /// V4.4.9：locationId 挂位置表（选填）；location 文本双写快照（旧显示口径不变）。
   Future<int> addIngredient({
     required String name,
     required String category,
@@ -356,6 +457,7 @@ class DiningDatabase {
     String unit = '',
     int? expireAt,
     String location = '',
+    int? locationId,
     String? photoPath,
   }) async {
     final db = await open();
@@ -376,6 +478,7 @@ class DiningDatabase {
       'unit': unit.trim(),
       'expire_at': expireAt,
       'location': location.trim(),
+      'location_id': locationId,
       'status': quantity > 0 ? ingAmple : ingOut,
       'is_deleted': 0,
       'deleted_at': null,
@@ -390,6 +493,7 @@ class DiningDatabase {
     required int? expireAt,
     String unit = '',
     String location = '',
+    int? locationId,
   }) async {
     final db = await open();
     if (quantity < 0) throw ArgumentError('数量不能为负');
@@ -410,6 +514,7 @@ class DiningDatabase {
       'quantity': quantity,
       'unit': unit.trim(),
       'location': location.trim(),
+      'location_id': locationId,
       'expire_at': expireAt,
       'status': quantity > 0 ? ingAmple : ingOut,
       'updated_at': DateTime.now().millisecondsSinceEpoch,
@@ -523,10 +628,12 @@ class DiningDatabase {
   // ---------- 厨具 ----------
 
   /// 新增厨具。校验：品类白名单、状态五态白名单。
+  /// V4.4.9：locationId 挂位置表（选填）；location 文本双写快照。
   Future<int> addTool({
     required String name,
     required String category,
     String location = '',
+    int? locationId,
     String status = toolClean,
   }) async {
     final db = await open();
@@ -540,6 +647,7 @@ class DiningDatabase {
       'name': name.trim(),
       'category': category,
       'location': location.trim(),
+      'location_id': locationId,
       'status': status,
       'status_changed_at': now,
       'is_deleted': 0,
@@ -554,6 +662,7 @@ class DiningDatabase {
     required String name,
     required String category,
     String location = '',
+    int? locationId,
   }) async {
     final db = await open();
     if (name.trim().isEmpty) throw ArgumentError('厨具名称不能为空');
@@ -564,6 +673,7 @@ class DiningDatabase {
       'name': name.trim(),
       'category': category,
       'location': location.trim(),
+      'location_id': locationId,
       'updated_at': DateTime.now().millisecondsSinceEpoch,
     }, where: 'id = ?', whereArgs: <Object?>[id]);
   }
@@ -738,7 +848,7 @@ class DiningDatabase {
 
   // ---------- 备份 / 恢复 ----------
 
-  /// 导出 dining 分区（四表全量行含软删）。
+  /// 导出 dining 分区（五表全量行含软删；v2 起含位置表）。
   Future<Map<String, Object?>> exportBackup() async {
     final db = await open();
     return <String, Object?>{
@@ -746,6 +856,7 @@ class DiningDatabase {
       'domain': 'dining',
       'kind': 'dining',
       'schemaVersion': version,
+      tableLocations: await db.query(tableLocations, orderBy: 'id ASC'),
       tableRecipes: await db.query(tableRecipes, orderBy: 'id ASC'),
       tableIngredients:
           await db.query(tableIngredients, orderBy: 'id ASC'),

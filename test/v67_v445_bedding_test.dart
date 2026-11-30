@@ -46,11 +46,11 @@ void main() {
   });
 
   group('V67-床品数据层（返工④：独立库）', () {
-    test('① bedding.db 首建 v1：两表齐、版本=1', () async {
+    test('① bedding.db 首建 v2：两表齐、版本=2（+48 加 photo_path 列）', () async {
       final dir = _tmpDir('db');
       final db = _newBeddingDb(dir);
       await db.open();
-      expect(BeddingDatabase.version, 1);
+      expect(BeddingDatabase.version, 2);
       final tables = await (await db.open()).rawQuery(
           "SELECT name FROM sqlite_master WHERE type='table' "
           "AND name LIKE 'bedding_%'");
@@ -61,6 +61,10 @@ void main() {
           BeddingDatabase.tableItems,
         ]),
       );
+      final cols = await (await db.open())
+          .rawQuery('PRAGMA table_info(${BeddingDatabase.tableItems})');
+      expect(cols.map((c) => c['name']).toSet(), contains('photo_path'),
+          reason: '+48 床品照片入口：items 首建即带 photo_path 列');
       await db.close();
       dir.deleteSync(recursive: true);
     });
@@ -433,7 +437,7 @@ void main() {
       expect(overviewSrc.contains("'bedding_set': '床单被套'"), isTrue);
       // 版号。
       final pubspec = File('pubspec.yaml').readAsStringSync();
-      expect(pubspec, contains('version: 4.4.8+47'));
+      expect(pubspec, contains('version: 4.4.9+48'));
     });
 
     test('⑭ 红线锁：床品独立库不入域枚举/不注册 hub/不入 InventoryDomain',

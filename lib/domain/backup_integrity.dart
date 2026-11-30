@@ -372,7 +372,7 @@ class BackupIntegrity {
   }
 
   /// V4.4.5（+44 餐饮）：餐饮备份校验——外键/空内容/枚举合法性。
-  /// 返回问题清单（空 = 通过）。四表：菜谱/食材/厨具/餐食记录
+  /// 返回问题清单（空 = 通过）。v2 五表：位置/菜谱/食材/厨具/餐食记录
   ///（meals 的 recipe_id 是**快照引用**，指向存在才算过；
   /// 随手记 recipe_id 可空但 recipe_name 必须非空）。
   static List<String> validateDiningBackup(Map<String, Object?> backup) {
@@ -385,11 +385,26 @@ class BackupIntegrity {
             .map(norm)
             .toList();
 
+    final locationRows = rows(DiningDatabase.tableLocations);
     final recipeRows = rows(DiningDatabase.tableRecipes);
     final ingredientRows = rows(DiningDatabase.tableIngredients);
     final toolRows = rows(DiningDatabase.tableTools);
     final mealRows = rows(DiningDatabase.tableMeals);
     final recipeIds = recipeRows.map((r) => r['id']).toSet();
+    final locationIds = locationRows.map((r) => r['id']).toSet();
+
+    // V4.4.9（+48）：位置表校验（名称非空 + 上级指向存在）。
+    for (var i = 0; i < locationRows.length; i++) {
+      final r = locationRows[i];
+      if (r['id'] == null) issues.add('dining_locations[$i] 缺 id');
+      if ((r['name'] as String? ?? '').trim().isEmpty) {
+        issues.add('dining_locations[$i]（id=${r['id']}）名称为空');
+      }
+      final parent = r['parent_id'];
+      if (parent != null && !locationIds.contains(parent)) {
+        issues.add('dining_locations[$i] 的 parent_id=$parent 指向不存在的位置');
+      }
+    }
 
     for (var i = 0; i < recipeRows.length; i++) {
       final r = recipeRows[i];
@@ -415,6 +430,10 @@ class BackupIntegrity {
       if (qty != null && qty < 0) {
         issues.add('dining_ingredients[$i] 数量为负（$qty）');
       }
+      final loc = r['location_id'];
+      if (loc != null && !locationIds.contains(loc)) {
+        issues.add('dining_ingredients[$i] 的 location_id=$loc 指向不存在的位置');
+      }
     }
     for (var i = 0; i < toolRows.length; i++) {
       final r = toolRows[i];
@@ -431,6 +450,10 @@ class BackupIntegrity {
           status != DiningDatabase.toolBroken &&
           status != DiningDatabase.toolBuy) {
         issues.add('dining_tools[$i] 状态异常（$status）');
+      }
+      final loc = r['location_id'];
+      if (loc != null && !locationIds.contains(loc)) {
+        issues.add('dining_tools[$i] 的 location_id=$loc 指向不存在的位置');
       }
     }
     for (var i = 0; i < mealRows.length; i++) {

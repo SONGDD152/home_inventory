@@ -188,7 +188,9 @@ void main() {
     expect(tester.widget(restoreBtn), isA<OutlinedButton>(),
         reason: '知识恢复按钮必须与其他区恢复同款 OutlinedButton（描边）');
 
-    await tester.tap(backupBtn);
+    // V4.4.9（+48）：点击=保存到手机、长按=分享（生活/工作区同款双通道）
+    // ——本测「经网关导出真数据」走分享通道，故长按触发。
+    await tester.longPress(backupBtn);
     await settle(tester);
 
     // 网关收到 JSON，内含 knowledge_nodes 真数据（种子 9 学科 + 上述主题）。

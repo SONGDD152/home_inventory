@@ -67,11 +67,11 @@ void main() {
   });
 
   group('V68-餐饮数据层', () {
-    test('① dining.db 首建 v1：四表齐、版本=1', () async {
+    test('① dining.db 首建 v2：五表齐、版本=2（+48 加 dining_locations）', () async {
       final dir = _tmpDir('db');
       final db = _newDiningDb(dir);
       await db.open();
-      expect(DiningDatabase.version, 1);
+      expect(DiningDatabase.version, 2);
       final tables = await (await db.open()).rawQuery(
           "SELECT name FROM sqlite_master WHERE type='table' "
           "AND name LIKE 'dining_%'");
@@ -82,6 +82,7 @@ void main() {
           DiningDatabase.tableIngredients,
           DiningDatabase.tableTools,
           DiningDatabase.tableMeals,
+          DiningDatabase.tableLocations,
         ]),
       );
       await db.close();

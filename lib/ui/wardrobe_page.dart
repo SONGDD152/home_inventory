@@ -886,6 +886,165 @@ class _WardrobePageState extends State<WardrobePage> {
     }
   }
 
+  // ---------- 位置签（V4.4.9 PM 口径：位置列表可增删改、自由命名） ----------
+
+  Widget _buildLocationsTab() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: <Widget>[
+              const Text('衣橱位置（名称自建，柜/层/格三层可选）',
+                  style: TextStyle(fontSize: 13, color: Colors.grey)),
+              FilledButton.tonalIcon(
+                key: const Key('wardrobe_location_tab_add'),
+                icon: const Icon(Icons.add, size: 16),
+                label: const Text('加位置'),
+                onPressed: () => _showLocationForm(null),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: _locations.isEmpty
+              ? Center(
+                  key: const Key('wardrobe_location_empty'),
+                  child: Text('还没有位置，加一个吧',
+                      style: TextStyle(color: Colors.grey)))
+              : ListView.builder(
+                  key: const Key('wardrobe_location_list'),
+                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 80),
+                  itemCount: _locations.length,
+                  itemBuilder: (context, index) {
+                    final l = _locations[index];
+                    return Card(
+                      key: Key('wardrobe_location_${l['id']}'),
+                      margin: const EdgeInsets.symmetric(vertical: 4),
+                      child: ListTile(
+                        title: Text(_locationPathLabel(l)),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            IconButton(
+                              key: Key('wardrobe_location_edit_${l['id']}'),
+                              icon: const Icon(Icons.edit, size: 20),
+                              onPressed: () => _showLocationForm(l),
+                            ),
+                            IconButton(
+                              key: Key('wardrobe_location_del_${l['id']}'),
+                              icon: const Icon(Icons.delete_outline, size: 20),
+                              onPressed: () => _confirmDeleteLocation(l),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+
+  /// 位置新建/改名对话框（名称自由填写；上级可选，不挂=顶级）。
+  Future<void> _showLocationForm(Map<String, Object?>? existing) async {
+    final nameC =
+        TextEditingController(text: existing?['name'] as String? ?? '');
+    int? parentId = (existing?['parent_id'] as num?)?.toInt();
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          title: Text(existing == null ? '新建位置' : '编辑位置'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              TextField(
+                key: const Key('wardrobe_location_name'),
+                controller: nameC,
+                decoration: const InputDecoration(labelText: '名称（如 主卧衣柜）'),
+              ),
+              if (existing == null) ...<Widget>[
+                const SizedBox(height: 8),
+                DropdownButtonFormField<int?>(
+                  initialValue: parentId,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                      labelText: '挂在哪层（可选，柜→层→格）'),
+                  items: <DropdownMenuItem<int?>>[
+                    const DropdownMenuItem<int?>(
+                        value: null, child: Text('顶级（柜）')),
+                    for (final l in _locations)
+                      DropdownMenuItem<int?>(
+                        value: l['id'] as int,
+                        child: Text(_locationPathLabel(l)),
+                      ),
+                  ],
+                  onChanged: (v) => setDialogState(() => parentId = v),
+                ),
+              ],
+            ],
+          ),
+          actions: <Widget>[
+            TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text('取消')),
+            FilledButton(
+              key: const Key('wardrobe_location_save'),
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('保存'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (saved != true) return;
+    try {
+      if (existing == null) {
+        await widget.store.addLocation(nameC.text, parentId: parentId);
+      } else {
+        await widget.store
+            .updateLocationName(existing['id'] as int, nameC.text);
+      }
+      await _reload();
+    } on ArgumentError catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('${e.message}')));
+    }
+  }
+
+  /// 删除位置：子位置/占用物品拦截文案走数据层 ArgumentError。
+  Future<void> _confirmDeleteLocation(Map<String, Object?> l) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('删除位置「${l['name']}」'),
+        content: const Text('位置下有子位置或物品时无法删除。确定删除？'),
+        actions: <Widget>[
+          TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('取消')),
+          FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('删除')),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      await widget.store.deleteLocation(l['id'] as int);
+      await _reload();
+    } on ArgumentError catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('${e.message}')));
+    }
+  }
+
   // ---------- 搭配签 ----------
 
   Widget _buildOutfitsTab() {
@@ -1046,6 +1205,13 @@ class _WardrobePageState extends State<WardrobePage> {
                           key: Key(
                               'wardrobe_outfit_item_${it['id']}'),
                           dense: true,
+                          // V4.4.9（+48 PM 反馈）：选物品行带照片缩略图，
+                          // 不再纯文字（没照片的显示衣架占位图标）。
+                          // CheckboxListTile 无 leading 参数：secondary 放
+                          // 对侧 + controlAffinity trailing = 缩略图在左、
+                          // 勾选框在右。
+                          secondary: _thumb(it),
+                          controlAffinity: ListTileControlAffinity.trailing,
                           value: selected.contains(it['id']),
                           title: Text('${it['name']}'
                               '（${WardrobeCatalog.displayLabel(it['category'] as String)}）'),
@@ -1207,29 +1373,35 @@ class _WardrobePageState extends State<WardrobePage> {
     });
   }
 
-  /// 单件物品行（+43 返工①）：照片缩略图 + 名称/品类——有照片显示
-  /// Image.file，没照片 Icon 占位兜底（PM 口径「不是纯文字」）。
-  Widget _pieceRow(Map<String, Object?> piece, {double size = 40}) {
-    final photo = _photoFile(piece['photo_path'] as String?);
+  /// 缩略图共用渲染器（V4.4.9）：有照片显示 Image.file，没照片 Icon 占位
+  /// 兜底（PM 口径「不是纯文字」）。搭配表单选物品列表也用它（+48 第二条：
+  /// PM 反馈「搭配选物品只显示名称没有图片」）。
+  Widget _thumb(Map<String, Object?> it, {double size = 44}) {
+    final photo = _photoFile(it['photo_path'] as String?);
     final hasPhoto = photo != null && photo.existsSync();
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(6),
+      child: hasPhoto
+          ? Image.file(photo, width: size, height: size,
+              fit: BoxFit.cover,
+              key: Key('wardrobe_photo_img_${it['id']}'))
+          : Container(
+              width: size,
+              height: size,
+              color: Colors.grey.withAlpha(40),
+              child: Icon(Icons.checkroom,
+                  size: size * 0.5, color: Colors.grey),
+            ),
+    );
+  }
+
+  /// 单件物品行（+43 返工①）：照片缩略图 + 名称/品类——渲染统一走 [_thumb]。
+  Widget _pieceRow(Map<String, Object?> piece, {double size = 40}) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 2),
       child: Row(
         children: <Widget>[
-          ClipRRect(
-            borderRadius: BorderRadius.circular(6),
-            child: hasPhoto
-                ? Image.file(photo, width: size, height: size,
-                    fit: BoxFit.cover,
-                    key: Key('wardrobe_photo_img_${piece['id']}'))
-                : Container(
-                    width: size,
-                    height: size,
-                    color: Colors.grey.withAlpha(40),
-                    child: Icon(Icons.checkroom,
-                        size: size * 0.5, color: Colors.grey),
-                  ),
-          ),
+          _thumb(piece, size: size),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
@@ -1278,7 +1450,7 @@ class _WardrobePageState extends State<WardrobePage> {
   @override
   Widget build(BuildContext context) {
     return DefaultTabController(
-      length: 3,
+      length: 4,
       child: Scaffold(
         key: const Key('wardrobe_page'),
         backgroundColor: Colors.transparent,
@@ -1300,6 +1472,7 @@ class _WardrobePageState extends State<WardrobePage> {
             TabBar(
               tabs: const <Tab>[
                 Tab(text: '物品'),
+                Tab(text: '位置'),
                 Tab(text: '搭配'),
                 Tab(text: '穿搭推荐'),
               ],
@@ -1309,6 +1482,7 @@ class _WardrobePageState extends State<WardrobePage> {
               child: TabBarView(
                 children: <Widget>[
                   _buildItemsTab(),
+                  _buildLocationsTab(),
                   _buildOutfitsTab(),
                   _buildRecommendTab(),
                 ],

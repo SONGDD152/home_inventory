@@ -1378,3 +1378,14 @@ APK 存名 `home-inventory-v414.apk`，直链带 sharecode；二维码 516×516 
 - aapt2 实测：versionCode=48 versionName=4.4.9；58,854,804 字节（56.1MB）；sha256 `8ec787efd8e59a4a986f2fbb341960df1f186de1bb78f2b585eaf370d7a89aba`；签名 c1647f33… 不变，可覆盖安装。
 - 部署：v444 APK 归档 apk_archive/（直链五版 v445~v449，280M）→ 一次部署成功；线上页面五要素核验（V4.4.9/v449 直链/新 sha/commit/856 全中）+ 线上 APK 直链下载 sha 逐字一致、字节数一致；二维码 516×516 + zxingcpp 解码校验一致；版本链 →48(V4.4.9)，V4.4.7 降历史索引（V4.4.4 已归档）。
 - **真机签=PM，AI 不代签**：+48 待 PM 验收五条（四区点击保存/长按分享、搭配选物品带图、衣橱位置签与选填、餐饮位置选填与自建、床品照片入口），并续验收 +47/+46/+45/+44 各条。
+
+## V4.5.0（+49）· 照片随备份打包版（2026-11-30 中午上线）
+
+- 需求链：+48 上线后 PM 真机报「为什么恢复数据后照片没了」——查得根因：衣橱/床品/餐饮照片图片一直存在应用文档目录三个子目录，备份 JSON 只记 photo_path 相对文件名、**没有图片本体**；换机/清数据/旧备份恢复只剩路径。PM 拍板「备份连照片一起打包」（备选照片单独包/只提示均未选）。按铁律升号发版。
+- versionCode=49 / versionName=4.5.0；commit bac8dfd（10 文件 +508/-14）；六库版本全不动（home/work v14 · knowledge v16 · wardrobe v1 · bedding v2 · dining v2），纯备份链路改动。
+- 实现：新建 `lib/data/photo_attachment.dart`（纯 Dart 服务，注入 docs 目录；导出扫 backup 内所有 photo_path 引用→读文件→base64 内嵌 `backup['photos'][domain][fileName]`；恢复先写回文件再走 DB 恢复；旧备份无 photos 键静默跳过且不删现有照片；文件名只取 basename 防穿越、缺文件/坏 base64 逐张跳过、三域目录隔离）。**生产网关 SystemBackupGateway 默认自带实例**——writeBackupFile（分享）/saveBytesToDevice（SAF，仅 .json）/readBackupFile（恢复）三出入口统一接线，一处覆盖全系统+四区所有备份入口；测试用假网关不受影响。BackupArchiver 内档轮转另补附件接线（内档走 UI 原始 json 不过网关），组合根 data_management_page 注入 PhotoAttachment。
+- **边界如实告知 PM**：以前导出的旧备份里没有图片本体，已经丢的老照片救不回；照片还在旧手机时升级用本版重新导出一份才带图。
+- 测试：新增 v71 九条（单域/全系统真往返字节一致+三域隔离、旧备份跳过不删、路径穿越/坏 base64、网关三出入口源码锁、内档行为级+源码锁、生产网关默认构造）；版号锁四处 4.5.0+49 改写保行数一条未删。**全量 865/865 全绿**（630+235 两组），analyze 0 error / 0 warning（17 条 info 基线噪声）；pubspec.lock 零 diff。
+- aapt2 实测：versionCode=49 versionName=4.5.0；58,936,724 字节（56.2MB）；sha256 `3d21c46aaa005932d1ecd8bad77bcfc79ef6ab9a7c9713feb4998172a930a115`；签名 c1647f33… 不变，可覆盖安装。
+- 部署：v445 APK 归档 apk_archive/（直链五版 v446~v450，281M）→ 一次部署成功；线上页面五要素核验全中 + 线上 APK 直链下载 sha 逐字一致、字节数一致；二维码 516×516 + zxingcpp 解码校验一致；版本链 →49(V4.5.0)，V4.4.9 降历史索引首位。
+- **真机签=PM，AI 不代签**：+49 待 PM 验收（本版导出备份→换机/清数据恢复→照片在），并续验收 +48 五条 / +47 三条 / +46 / +45 / +44。

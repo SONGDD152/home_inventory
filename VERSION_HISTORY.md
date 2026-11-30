@@ -1368,3 +1368,13 @@ APK 存名 `home-inventory-v414.apk`，直链带 sharecode；二维码 516×516 
 - aapt2 实测：versionCode=47 versionName=4.4.8；58,739,804 字节（56.0MB）；sha256 `a01ad9fad14263c076944035003aaecc21b8915bb99b7f131ae55b65615394a9`；签名 c1647f33… 不变，可覆盖安装。
 - 部署：v443 APK 归档 apk_archive/（直链五版 v444~v448，280M）→ 一次部署成功；线上页面核验全中 + 线上 APK 直链下载 sha 逐字一致、字节数一致；二维码 516×516 + zxingcpp 解码校验一致；版本链 →47(V4.4.8)，V4.4.7 降历史索引首位。
 - **真机签=PM，AI 不代签**：+47 待 PM 验收（录入选衣服出子类行、旧记录显示回子类、保存后列表显示「衣服·上装」等）。
+
+## V4.4.9（+48）· 备份导出+位置自由建档版（2026-11-30 上午上线）
+
+- 需求链：+47 上线后 PM 连续五条反馈**合并一包不拆包**：①数据管理页知识/衣橱/床品/餐饮四区备份只能分享不能导出；②新建搭配的选物品列表只有名称没有图片；③衣橱位置自由建档（自建名称、列表可增删）、添加衣物位置选填，床品同理；④食材库/厨具管理也建位置表、新建时选填；⑤记床品没有添加照片的位置。
+- versionCode=48 / versionName=4.4.9；commit 9839e30（16 文件 +1334/-91）；home/work v14 · knowledge v16 · wardrobe.db v1 全不动，**bedding.db v1→v2**（items 加 photo_path 列）、**dining.db v1→v2**（加 dining_locations 表 + ingredients/tools 的 location_id 列），两处 ALTER 前探表/探列，原地升级旧行不动（零迁移）。
+- 实现：①四区备份对齐生活/工作双通道——点击=saveBytesToDevice（SAF 保存，文件名「小本本-区名-时间戳.json」），长按=原分享链路一字未改，四区各加用法提示；②衣橱共用 `_thumb` 缩略图渲染器（照片/衣架占位两态），搭配表单 CheckboxListTile 用 secondary 放图（Flutter 3.50 无 leading 参数）+ controlAffinity.trailing，_pieceRow 同步改走 _thumb（+43 渲染口径不丢）；③衣橱 TabBar 3→4 加「位置」签（列表/自建上级可选/改名/删除，子位置或占用物品拦截），录入表单「不指定」=选填；④dining 位置 CRUD + 三重删除拦截（子位置/食材/厨具），食材/厨具表单位置 chips + 新建/管理弹窗，保存同时落 location_id 与 legacy location 文本快照；备份五表（位置表排最前）+ BackupIntegrity 校验扩位置名/上级/食材/厨具外键；⑤bedding 表单选图（docs/bedding_photos/）+ 列表/详情缩略图 + 编辑照片落参（表单恒传当前值）。
+- 测试：新增 v69 五条（四区双通道源码锁 + 缩略图）、v70 九条（dining/bedding v1→v2 迁移真库测试 + 位置 CRUD/三重拦截 + 备份五表校验 + 三处 UI 接线锁）；旧断言 v67 ①/v68 ① 按 v2 改写并各加新断言、v51/v53/v65/v67 版号锁 4.4.9+48 改写、v60 知识备份改长按——**一条未删**。**全量 856/856 全绿**（630 + 226 两组），analyze 0 error / 0 warning（16 条 info 与基线同性质）。
+- aapt2 实测：versionCode=48 versionName=4.4.9；58,854,804 字节（56.1MB）；sha256 `8ec787efd8e59a4a986f2fbb341960df1f186de1bb78f2b585eaf370d7a89aba`；签名 c1647f33… 不变，可覆盖安装。
+- 部署：v444 APK 归档 apk_archive/（直链五版 v445~v449，280M）→ 一次部署成功；线上页面五要素核验（V4.4.9/v449 直链/新 sha/commit/856 全中）+ 线上 APK 直链下载 sha 逐字一致、字节数一致；二维码 516×516 + zxingcpp 解码校验一致；版本链 →48(V4.4.9)，V4.4.7 降历史索引（V4.4.4 已归档）。
+- **真机签=PM，AI 不代签**：+48 待 PM 验收五条（四区点击保存/长按分享、搭配选物品带图、衣橱位置签与选填、餐饮位置选填与自建、床品照片入口），并续验收 +47/+46/+45/+44 各条。

@@ -13,19 +13,30 @@
 /// 自主管理的「本地最近 3 份」。每次导出成功后同步留一份内档。
 library;
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
 
+import '../data/photo_attachment.dart';
+
 class BackupArchiver {
-  BackupArchiver({Future<Directory> Function()? directoryResolver, int? keepCount})
-      : _directoryResolver = directoryResolver,
+  BackupArchiver({
+    Future<Directory> Function()? directoryResolver,
+    int? keepCount,
+    this.photoAttachment,
+  })  : _directoryResolver = directoryResolver,
         keepCount = keepCount ?? 3;
 
   /// 本地保留份数（PM 口径：最近 3 份）。
   final int keepCount;
 
   final Future<Directory> Function()? _directoryResolver;
+
+  /// V4.5.0（+49）：内档也要带照片（null = 不附加，测试/旧链路）。
+  /// 生产组合根注入实例——内档轮转走的是 UI 原始 json（没过网关的附件
+  /// 接线），不补这一处，内档恢复仍会丢照片。
+  final PhotoAttachment? photoAttachment;
 
   Future<Directory> _dir() async {
     final resolver = _directoryResolver;
@@ -49,8 +60,21 @@ class BackupArchiver {
     final name = '小本本-全系统-'
         '${t.year}${two(t.month)}${two(t.day)}_'
         '${two(t.hour)}${two(t.minute)}${two(t.second)}.json';
+    // V4.5.0（+49）：内档内嵌照片（失败保留原 json，不阻断轮转）。
+    // 内档走 UI 原始 json，没过网关附件接线——不补这处，内档恢复仍丢照片。
+    var payload = json;
+    final attachment = photoAttachment;
+    if (attachment != null) {
+      try {
+        final decoded = jsonDecode(json);
+        if (decoded is Map<String, Object?>) {
+          await attachment.attach(decoded);
+          payload = jsonEncode(decoded);
+        }
+      } catch (_) {}
+    }
     File('${dir.path}${Platform.pathSeparator}$name')
-        .writeAsStringSync(json, flush: true);
+        .writeAsStringSync(payload, flush: true);
 
     // 文件名带秒级时间戳，名字倒序 = 新→旧；保留最近 keepCount 份。
     final jsonFiles = dir

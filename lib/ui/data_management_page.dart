@@ -12,6 +12,7 @@ import '../data/excel_exporter.dart';
 import '../data/inventory_repository.dart';
 import '../data/item_docx_exporter.dart';
 import '../data/knowledge_database.dart';
+import '../data/photo_attachment.dart';
 import '../data/bedding_database.dart';
 import '../data/dining_database.dart';
 import '../data/wardrobe_database.dart';
@@ -627,7 +628,9 @@ class _DataManagementViewState extends State<DataManagementView> {
                     service: fullSystem,
                     gateway: widget.gateway,
                     onRestored: widget.onRestored,
-                    archiver: BackupArchiver(),
+                    // V4.5.0（+49）：内档也带照片（内档恢复不再丢图）。
+                    archiver: BackupArchiver(
+                        photoAttachment: PhotoAttachment()),
                   )
                 else
                   const Text(

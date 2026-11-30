@@ -86,7 +86,7 @@ void main() {
           '渔夫帽 · 待护 · 第4天');
     });
 
-    test('③ 推荐：五类筛选组合，衣服单件主体（+44 口径改写）', () {
+    test('③ 推荐：必选上装+下装+鞋或套装+鞋（+50 口径改写）', () {
       Map<String, Object?> it(int id, String cat, {int? lastUsed}) =>
           <String, Object?>{
             'id': id,
@@ -99,25 +99,29 @@ void main() {
             'created_at': id,
             'photo_path': null,
           };
-      // 衣服主体 + 鞋/帽/包/配饰槽位（有则配，轮换）。
+      // +50 必选三件套：上装+下装+鞋；帽子/包有则配（轮换）。
       final sets = WardrobeRecommender.recommend(<Map<String, Object?>>[
-        it(1, 'clothes'), it(2, 'shoes'), it(3, 'hat'), it(4, 'bag'),
+        it(1, 'top'), it(2, 'bottom'), it(3, 'shoes'), it(4, 'hat'), it(5, 'bag'),
       ]);
       expect(sets.length, 1);
       expect(sets.single.first['id'], 1);
-      // 套内有鞋有帽（槽位齐配）。
+      // 套内有鞋有帽（必选+有则配）。
       expect(sets.single.any((p) => p['category'] == 'shoes'), isTrue);
       expect(sets.single.any((p) => p['category'] == 'hat'), isTrue);
-      // 旧细类归一后同主体口径：top/dress 都算衣服。
+      // +50：连衣裙单件顶替上下装，也须配鞋；top 单件不成套。
       final two = WardrobeRecommender.recommend(<Map<String, Object?>>[
         it(1, 'top', lastUsed: 100), it(2, 'dress'), it(3, 'shoes'),
       ], maxSets: 3);
-      expect(two.length, 2);
-      // dress 无 last_used（从未穿过）排最前——确定性可测。
+      expect(two.length, 1);
+      // dress 顶替主体——确定性可测。
       expect(two[0].first['category'], 'dress');
-      // 没有衣服主体件 → 绝不硬凑。
+      // 缺主体 → 绝不硬凑；缺鞋照常出套 + 提示缺项。
       expect(WardrobeRecommender.recommend(
-          <Map<String, Object?>>[it(9, 'shoes'), it(10, 'hat')]), isEmpty);
+          <Map<String, Object?>>[it(11, 'shoes'), it(12, 'hat')]), isEmpty);
+      final noShoes = WardrobeRecommender.recommend(
+          <Map<String, Object?>>[it(9, 'top'), it(10, 'bottom')]);
+      expect(noShoes.length, 1);
+      expect(WardrobeRecommender.missingHint(noShoes.single), '缺鞋子');
     });
 
     test('④ 概况聚合口径：五类平级直出（旧细类归一并入衣服，+44 改写）', () {
@@ -252,22 +256,36 @@ void main() {
       final rows2 = await db.items(
           category: 'bottom', season: 'autumn', status: WardrobeDatabase.statusClean);
       expect(rows2.single['photo_path'], isNull);
-      // 两件都能进推荐候选（干净+当季）。
+      // 两件都能进推荐候选（干净+当季）+ 必选鞋子 → 出一套。
       final candidates = <Map<String, Object?>>[
         ...rows,
         ...rows2,
+        <String, Object?>{
+          'id': 900, 'category': 'shoes', 'name': '黑鞋',
+          'photo_path': null, 'season': 'autumn', 'status': 'clean',
+        },
       ];
       final sets = WardrobeRecommender.recommend(candidates);
-      // +44 口径：两件都归一为衣服 → 各出 1 套主体（共 2 套）。
-      expect(sets.length, 2);
+      // +50 口径：outer（外套）作配件、bottom（下装）单独不成主体，
+      // 无上装 → 凑不出套（绝不硬凑）；下面补上装验照片字段带出。
+      expect(sets.isEmpty, isTrue);
+      final withTop = <Map<String, Object?>>[
+        ...candidates,
+        <String, Object?>{
+          'id': 901, 'category': 'top', 'name': '上衣',
+          'photo_path': null, 'season': 'autumn', 'status': 'clean',
+        },
+      ];
+      final sets2 = WardrobeRecommender.recommend(withTop);
+      expect(sets2.length, 1);
       // 套内每件都带 photo_path 字段（有值或 null）——渲染接口成立。
-      for (final s in sets) {
+      for (final s in sets2) {
         for (final p in s) {
           expect(p.keys, contains('photo_path'));
         }
       }
-      // 有照片的候选（outer→衣服主体）进套且照片字段带出。
-      expect(sets.any((s) => s.any((p) => p['photo_path'] == 'w_456.jpg')),
+      // 有照片的候选（outer 作配件进套）照片字段带出。
+      expect(sets2.any((s) => s.any((p) => p['photo_path'] == 'w_456.jpg')),
           isTrue);
       expect(noPhoto, greaterThan(0));
       await db.close();
@@ -372,8 +390,10 @@ void main() {
       expect(catSrc.contains("catHat = 'hat'"), isTrue);
       expect(catSrc.contains('normalizeCategory'), isTrue);
       expect(catSrc.contains("catHat: '帽子'"), isTrue);
-      // 推荐器：衣服单件主体 + 配件槽位。
-      expect(catSrc.contains('== WardrobeCatalog.catClothes'), isTrue);
+      // +50 推荐器：原始细类分槽（不归一）+ 必选三件套。
+      expect(catSrc.contains("const top = 'top'"), isTrue);
+      expect(catSrc.contains("sets any"), isFalse);
+      expect(catSrc.contains('tops.isNotEmpty && bottoms.isNotEmpty'), isTrue);
     });
 
     test('⑭ 旧交互不丢：长按删物品/长按删搭配/改状态菜单保留', () {

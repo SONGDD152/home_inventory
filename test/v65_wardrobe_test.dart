@@ -296,7 +296,8 @@ void main() {
           isEmpty);
     });
 
-    test('⑪ recommend：旧细类单件可当主体；久未穿排前（确定性，+44 改写）', () {
+    test('⑪ recommend：套装单件可顶替主体；久未穿排前（确定性，+50 改写）', () {
+      // +50 口径：套装/连衣裙单件 + 鞋子 = 一套（不必凑上下装）。
       final sets = WardrobeRecommender.recommend(<Map<String, Object?>>[
         item(1, 'dress'), item(2, 'shoes'),
       ], maxSets: 3);
@@ -306,17 +307,27 @@ void main() {
               sets.single.first['category'] as String),
           'clothes');
 
-      // last_used 早的排前：lu1(id3) 最前（4 件衣服各出 1 套主体）。
+      // +50 口径：上装+下装+鞋必选；上装按 last_used 升序排前。
       final two = WardrobeRecommender.recommend(<Map<String, Object?>>[
         item(1, 'top', lastUsed: 500),
-        item(2, 'top', lastUsed: 100),
-        item(3, 'bottom', lastUsed: 1),
+        item(2, 'bottom', lastUsed: 100),
+        item(3, 'top', lastUsed: 1),
         item(4, 'bottom', lastUsed: 2),
+        item(5, 'shoes'),
       ], maxSets: 2);
       expect(two.length, 2);
-      // 主体排序：lu1(id3) 最久未穿排第一套，lu2(id4) 第二套。
+      // 主体排序：lu1(id3) 最久未穿排第一套，lu500(id1) 第二套。
       expect(two[0].first['id'], 3);
-      expect(two[1].first['id'], 4);
+      expect(two[1].first['id'], 1);
+      // +50 补充口径：有主体就出套，缺鞋照常推荐并提示缺项。
+      for (final s in two) {
+        expect(s.any((p) => p['category'] == 'shoes'), isTrue);
+      }
+      final noShoes = WardrobeRecommender.recommend(<Map<String, Object?>>[
+        item(6, 'top'), item(7, 'bottom'),
+      ]);
+      expect(noShoes.length, 1);
+      expect(WardrobeRecommender.missingHint(noShoes.single), '缺鞋子');
     });
 
     test('⑫ suggestedSeason + 催办文案 + 等待天数', () {
@@ -582,9 +593,9 @@ void main() {
       expect(overviewSrc.contains("'data_overview_wardrobe'"), isTrue);
     });
 
-    test('㉒ 版号锁：pubspec 4.5.0+49（V4.5.0 照片随备份打包版）', () {
+    test('㉒ 版号锁：pubspec 4.5.1+50（V4.5.1 推荐三件套返工版）', () {
       final pubspec = File('pubspec.yaml').readAsStringSync();
-      expect(pubspec, contains('version: 4.5.0+49'));
+      expect(pubspec, contains('version: 4.5.1+50'));
       // image_picker 依赖留痕（PM 拍板加原生依赖）。
       expect(pubspec, contains('image_picker:'));
     });

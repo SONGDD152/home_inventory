@@ -154,12 +154,21 @@ class WardrobeCatalog {
   }
 }
 
-/// V4.4.5（+44 衣寝返工）：智能推荐穿搭组合器（**纯函数，无 IO、无联网**）。
+/// V4.5.1（+50 PM 拍板返工）：智能推荐穿搭组合器（**纯函数，无 IO、无联网**）。
 ///
-/// **+44 口径（PM 四条合并回执第三条）**：按**五类**筛选干净件后组合——
-/// 主体 = 衣服（单件），配件槽位 = 鞋 / 帽子 / 包 / 配饰（有则配，轮换）。
-/// （旧「上装+下装主体对」随二级子类口径一并取消；旧细类数据先归一
-/// 再进组合，衣服类单件即主体。）
+/// **+50 口径（PM 原话「最起码做到上装+下装+鞋子/套装+鞋子，
+/// 其他的根据天气情况和场所可以搭配」+ 两条补充拍板）**：
+/// * 每套**主体** = 上装(top) + 下装(bottom)，或 连衣裙(dress)/
+///   套装(suit) 单件——**主体不齐就不硬凑**（UI 提示「没有可匹配的」）；
+/// * 鞋子 = 有则配、**缺则照常出套并由 UI 提示「缺鞋子」**（PM 补充：
+///   「有上衣和下衣，那就把上衣和下衣推荐出来，鞋子提示缺项」）；
+/// * 帽子/包/配饰/外套 = 有则配、轮换（天气/场合已由 UI 在候选筛选
+///   阶段按季节+场合过滤，组合器只管搭配，不做天气推断魔法）；
+/// * 用**原始 category 细类值**分槽（+47 起细类直接落库），不再先
+///   [WardrobeCatalog.normalizeCategory] 成 clothes——归一正是 +43 起
+///   丢掉上下装主体对、推荐出「上衣+帽子」的根因；
+/// * 没选子类的普通 clothes 不由组合器猜是上装还是下装，不参与主体
+///   （UI 空状态提示去补子类）。
 ///
 /// 天气的使用口径不变（保守、可解释）：**温度只影响季节挑选建议**——
 /// 输入温度映射建议季节（≥26 夏 / ≥16 春秋 / <16 冬），由 UI 结合晴雨
@@ -175,48 +184,99 @@ class WardrobeRecommender {
     return 'winter';
   }
 
-  /// 从候选物品里组合出最多 [maxSets]（默认 3，保底目标 2）套搭配。
+  /// 从候选物品里组合出最多 [maxSets]（默认 3）套穿搭。
   ///
   /// * [items] 必须已筛干净（status=clean）；季节/场合筛选也由调用方先做。
-  /// * **+44 组合规则**：每套 = 衣服主体 1 件 ＋ 鞋（有则配）＋
-  ///   帽子（有则配）＋ 包（有则配）＋ 配饰（最多 1 件点缀）。
-  ///   旧细类值先 [WardrobeCatalog.normalizeCategory] 归一再分槽。
-  /// * 排序确定性：衣服按 `last_used_at` 升序（久未穿的排前），
+  /// * **+50 主体二件套**：每套 = 上装 + 下装（套装/连衣裙可顶替两件）
+  ///   ＋ 鞋子/帽子/包/配饰/外套（有则配、轮换）；缺鞋照常出套，
+  ///   UI 用 [missingHint] 提示「缺鞋子」。
+  ///   主体用**原始细类值**分槽，不归一成 clothes（否则又回到单件主体）。
+  /// * 排序确定性：各槽按 `last_used_at` 升序（久未穿的排前），
   ///   从未穿过按 created_at 升序；配件按已出套数取模轮换——
   ///   无随机、可复现、可测。
-  /// * 没有衣服主体件 → 返回空列表——**绝不硬凑**（不拿待洗件充数）。
+  /// * 主体不齐（无上装或下装、且无套装替补，或只有没分层的普通衣服）
+  ///   → 返回空列表——**绝不硬凑**，UI 提示「没有可匹配的」。
   static List<List<Map<String, Object?>>> recommend(
     List<Map<String, Object?>> items, {
     int maxSets = 3,
   }) {
-    String cat(Map<String, Object?> i) =>
-        WardrobeCatalog.normalizeCategory(i['category'] as String? ?? '');
+    // 子类别名（与 WardrobeCatalog.clothesSubCategories 同源字面量，
+    // 常量公开在 catalog 里避免两处漂移）。
+    const top = 'top';
+    const bottom = 'bottom';
+    const dress = 'dress';
+    const suit = 'suit';
+    const outer = 'outer';
 
-    final clothes = items.where((i) => cat(i) == WardrobeCatalog.catClothes)
-        .toList()..sort(_byLeastWorn);
-    final shoes = items.where((i) => cat(i) == WardrobeCatalog.catShoes)
-        .toList();
-    final hats = items.where((i) => cat(i) == WardrobeCatalog.catHat)
-        .toList();
-    final bags = items.where((i) => cat(i) == WardrobeCatalog.catBag)
-        .toList();
-    final accessories = items
-        .where((i) => cat(i) == WardrobeCatalog.catAccessory)
-        .toList();
+    List<Map<String, Object?>> of(String rawCat) => items
+        .where((i) => (i['category'] as String? ?? '') == rawCat)
+        .toList()
+        ..sort(_byLeastWorn);
+
+    final tops = of(top);
+    final bottoms = of(bottom);
+    final onePieces = <Map<String, Object?>>[
+      ...of(dress),
+      ...of(suit),
+    ]..sort(_byLeastWorn);
+    final shoes = of(WardrobeCatalog.catShoes);
+    final hats = of(WardrobeCatalog.catHat);
+    final bags = of(WardrobeCatalog.catBag);
+    final accessories = of(WardrobeCatalog.catAccessory);
+    final outers = of(outer);
+
+    // 主体缺失（无上装或下装、且无套装替补）→ 不出套（UI 提示无可匹配）。
+    // 鞋子缺失**不拦**——照常出套，UI 用 missingHint 提示「缺鞋子」。
+    if (tops.isEmpty && bottoms.isEmpty && onePieces.isEmpty) {
+      return const <List<Map<String, Object?>>>[];
+    }
+
+    // 主体方案列表：上装+下装索引配对（两边不重复）或套装/连衣裙单件。
+    final bodies = <List<Map<String, Object?>>>[];
+    if (tops.isNotEmpty && bottoms.isNotEmpty) {
+      final pairCount =
+          tops.length > bottoms.length ? tops.length : bottoms.length;
+      for (var i = 0; i < pairCount; i++) {
+        bodies.add(<Map<String, Object?>>[
+          tops[i % tops.length],
+          bottoms[i % bottoms.length],
+        ]);
+      }
+    }
+    for (final piece in onePieces) {
+      bodies.add(<Map<String, Object?>>[piece]);
+    }
+    // 确定性排序：主体首件久未穿排前；同级按 id 兜底（稳定可测）。
+    bodies.sort((a, b) {
+      final c = _byLeastWorn(a.first, b.first);
+      if (c != 0) return c;
+      return ((a.first['id'] as num?)?.toInt() ?? 0)
+          .compareTo((b.first['id'] as num?)?.toInt() ?? 0);
+    });
 
     final sets = <List<Map<String, Object?>>>[];
-    for (var c = 0; sets.length < maxSets && c < clothes.length; c++) {
-      final set = <Map<String, Object?>>[clothes[c]];
-      final n = sets.length;
+    for (var n = 0; n < bodies.length && sets.length < maxSets; n++) {
+      // 每套 = 主体（上装+下装 或 套装单件）+ 鞋子（必选）+ 其他件
+      //（候选已按天气场合筛，有则配、轮换）。
+      final set = <Map<String, Object?>>[...bodies[n]];
       if (shoes.isNotEmpty) set.add(shoes[n % shoes.length]);
       if (hats.isNotEmpty) set.add(hats[n % hats.length]);
       if (bags.isNotEmpty) set.add(bags[n % bags.length]);
       if (accessories.isNotEmpty) {
         set.add(accessories[n % accessories.length]);
       }
+      if (outers.isNotEmpty) set.add(outers[n % outers.length]);
       sets.add(set);
     }
     return sets;
+  }
+
+  /// 一套穿搭的缺项提示（PM 补充口径「鞋子提示缺项」）：
+  /// 缺鞋返回「缺鞋子」，不缺返回 null。纯函数、UI 与测试共用同一口径。
+  static String? missingHint(List<Map<String, Object?>> set) {
+    final hasShoes = set.any((p) =>
+        (p['category'] as String? ?? '') == WardrobeCatalog.catShoes);
+    return hasShoes ? null : '缺鞋子';
   }
 
   /// 久未穿的排前：last_used_at 升序；null（从未穿过）按 created_at 升序。

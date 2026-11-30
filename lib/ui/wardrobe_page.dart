@@ -1270,6 +1270,11 @@ class _WardrobePageState extends State<WardrobePage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
+          const Text('规则：每套 = 上装+下装（或套装/连衣裙），'
+              '鞋子/帽子/包/配饰/外套有则配、缺鞋会提示。天气场合决定候选范围。',
+              key: Key('wardrobe_rec_rule_hint'),
+              style: TextStyle(fontSize: 12, color: Colors.teal)),
+          const SizedBox(height: 8),
           const Text('手动输入天气（纯本地，不联网）',
               style: TextStyle(fontSize: 13, color: Colors.grey)),
           const SizedBox(height: 6),
@@ -1338,7 +1343,8 @@ class _WardrobePageState extends State<WardrobePage> {
                   style: TextStyle(fontSize: 12, color: Colors.grey)),
             ),
           if (_recLoaded && _recSets.isEmpty)
-            const Text('当前条件下凑不出一套干净穿搭（缺主体件或全在洗）。',
+            const Text('没有可匹配的穿搭：需上装+下装（或套装/连衣裙），'
+                '且干净在柜。没分上/下装的衣服不算主体，点编辑补个子类。',
                 key: Key('wardrobe_rec_empty'),
                 style: TextStyle(color: Colors.grey)),
           for (var i = 0; i < _recSets.length; i++)
@@ -1439,6 +1445,14 @@ class _WardrobePageState extends State<WardrobePage> {
             ),
             // 每件物品带照片（+43 返工①：photo_path 已随推荐数据带出）。
             for (final p in set) _pieceRow(p),
+            // +50 补充口径：缺项不砍套——照常推荐主体，提示缺什么。
+            if (WardrobeRecommender.missingHint(set) != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text('⚠ ${WardrobeRecommender.missingHint(set)}',
+                    key: const Key('wardrobe_rec_missing_hint'),
+                    style: const TextStyle(fontSize: 12, color: Colors.orange)),
+              ),
           ],
         ),
       ),

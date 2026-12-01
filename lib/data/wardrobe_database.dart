@@ -61,11 +61,21 @@ class WardrobeDatabase {
     'clothes', 'shoes', 'hat', 'bag', 'accessory',
   ];
 
-  /// 旧版细类（+42/+43 录入值）：**只作兼容白名单**——旧数据行不改库，
-  /// 展示/状态/推荐/统计前经 WardrobeCatalog.normalizeCategory 归一；
-  /// 新录入不再产生这些值。备份完整性校验按 [validCategoryValues] 放行。
+  /// 衣服细类白名单（旧细类 +42/+43 + V4.5.2/+51 新增内衣/袜子/内搭）：
+  /// **兼容白名单**——旧数据行不改库，展示/状态/推荐/统计前经
+  /// WardrobeCatalog.normalizeCategory 归一。
+  ///
+  /// **V4.5.3（+52）修复漏接线**：+51 给录入 UI 加了五个新细类 chip
+  /// （WardrobeCatalog.clothesSubCategories），却漏扩本白名单，导致
+  /// 「下装内搭」等新增值点保存被 addItem/updateItem 以「未知品类」拒绝。
+  /// 本列表字面必须与 WardrobeCatalog.clothesSubCategories **完全一致**，
+  /// 两处由 v76 源码级锁钉同源；改子类时两处同改（database 不能反向
+  /// import catalog——catalog 已 import database，反向会循环依赖）。
   static const List<String> legacyCategories = <String>[
     'top', 'bottom', 'outer', 'dress', 'suit',
+    // +51 新增五个衣服细类（录入 UI 可产生，必须放行保存/备份校验）。
+    'top_underwear', 'bottom_underwear', 'socks',
+    'top_inner', 'bottom_inner',
   ];
 
   /// 备份完整性校验白名单 = 五类 + 旧细类（旧备份/旧数据都能过校验）。
@@ -273,8 +283,8 @@ class WardrobeDatabase {
   }) async {
     final db = await open();
     if (name.trim().isEmpty) throw ArgumentError('名称不能为空');
-    // +44：白名单=五类+旧细类并集（旧数据行不改库可编辑；新录入的
-    // 五类值由 UI 产生）。
+    // 白名单=五类+衣服细类并集（旧细类行不改库可编辑；+52 起新录入的
+    // 内衣/袜子/内搭细类也在 whitelist 内，不再误报「未知品类」）。
     if (!validCategoryValues.contains(category)) {
       throw ArgumentError('未知品类：$category');
     }
@@ -322,7 +332,7 @@ class WardrobeDatabase {
   }) async {
     final db = await open();
     if (name.trim().isEmpty) throw ArgumentError('名称不能为空');
-    // +44：同 addItem，白名单=五类+旧细类并集。
+    // +52：同 addItem，白名单=五类+衣服细类并集（含 +51 五个新细类）。
     if (!validCategoryValues.contains(category)) {
       throw ArgumentError('未知品类：$category');
     }

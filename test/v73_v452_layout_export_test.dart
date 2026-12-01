@@ -265,9 +265,9 @@ void main() {
   });
 
   group('V73-+51 版号锁', () {
-    test('pubspec 4.5.2+51（+50 为 V4.5.1 推荐返工版已上线）', () {
+    test('pubspec 4.5.3+52（+51 为 V4.5.2 布局与日报导出版已上线）', () {
       final pubspec = File('pubspec.yaml').readAsStringSync();
-      expect(pubspec, contains('version: 4.5.2+51'));
+      expect(pubspec, contains('version: 4.5.3+52'));
     });
   });
 }

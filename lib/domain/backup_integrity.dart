@@ -246,7 +246,7 @@ class BackupIntegrity {
       if ((r['name'] as String? ?? '').trim().isEmpty) {
         issues.add('wardrobe_items[$i]（id=${r['id']}）名称为空');
       }
-      // V4.4.5（+44）：白名单=五类平级+旧细类（旧数据行不改库照常过校验）。
+      // +52：白名单=五类平级+衣服细类（含 +51 五个新细类；同源 database）。
       if (!WardrobeDatabase.validCategoryValues.contains(r['category'])) {
         issues.add('wardrobe_items[$i] 品类异常（${r['category']}）');
       }

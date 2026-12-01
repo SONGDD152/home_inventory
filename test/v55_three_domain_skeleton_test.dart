@@ -282,6 +282,10 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
+    // V4.5.4（+53）：启动首屏=概览，先在顶栏点生活进仓储页。
+    await tester.tap(find.text('生活'));
+    await tester.pumpAndSettle();
+
     // 先在生活区记一笔。
     await tester.enterText(
         find.byKey(const Key('phrase_field')), '放梯子在书房');

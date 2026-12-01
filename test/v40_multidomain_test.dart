@@ -454,6 +454,10 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
+    // V4.5.4（+53）：启动首屏=概览（PM 拍板），先点生活进仓储页再验底栏。
+    await tester.tap(find.text('生活'));
+    await tester.pumpAndSettle();
+
     // 顶栏四栏（V4.2.0 三域骨架：知识库提平独立第三域，按钮文案「知识」）。
     expect(find.byKey(const Key('top_section_switch')), findsOneWidget);
     expect(find.text('概览'), findsOneWidget);
@@ -496,6 +500,10 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
+    // V4.5.4（+53）：启动首屏=概览，语音输入框在生活区，先点生活。
+    await tester.tap(find.text('生活'));
+    await tester.pumpAndSettle();
+
     await tester.enterText(
         find.byKey(const Key('phrase_field')), '工作区放梯子在书房');
     await tester.pump();
@@ -521,6 +529,10 @@ void main() {
     await tester.pumpWidget(MaterialApp(
       home: HomePage(repository: domains.life.repository, hub: hub),
     ));
+    await tester.pumpAndSettle();
+
+    // V4.5.4（+53）：启动首屏=概览，语音输入框在生活区，先点生活。
+    await tester.tap(find.text('生活'));
     await tester.pumpAndSettle();
 
     await tester.enterText(

@@ -167,7 +167,11 @@ class _HomePageState extends State<HomePage> {
   String _selectedModuleId = 'storage';
 
   /// V4.0：顶栏当前分区（概览 / 生活 / 工作）。单域形态恒为生活区。
-  _TopSection _section = _TopSection.life;
+  ///
+  /// V4.5.4（+53）：PM 拍板「打开 app 首屏显示概览页」——多域形态
+  /// 初值落概览（跨域聚合层）。单域形态（单测/降级）顶栏不渲染
+  /// 概览签、body 恒为仓储页，不受此初值影响。
+  _TopSection _section = _TopSection.overview;
 
   /// 是否多域形态（有 [DomainHub]）。
   bool get _multiDomain => widget.hub != null;
@@ -2216,7 +2220,10 @@ class _HomePageState extends State<HomePage> {
             // V4.4.1（+40 P0-3）：仓储侧栏撤「数据备份与恢复」「数据概况」
             // 两项（统一由概览抽屉承载），保留语音记账/位置管理/物品明细/
             // 借出管理/校准数量——独立业务工具，撤掉就没有入口。
-            if (_section != _TopSection.overview && _hasModules) ...<Widget>[
+            // V4.5.4（+53）：启动首屏改概览后，单域形态（无概览签）
+            // 的仓储侧栏仍须照旧渲染，不能被概览态吃掉。
+            if ((!_multiDomain || _section != _TopSection.overview) &&
+                _hasModules) ...<Widget>[
               if (_currentModule.kind == ModuleKind.storage) ...<Widget>[
               ListTile(
                 key: const Key('drawer_voice'),
@@ -2406,7 +2413,10 @@ class _HomePageState extends State<HomePage> {
   /// * 知识域：**零模块 → 无底栏**（PM 2026-11-28 拍板：知识系统区
   ///   不占底栏；主体即域壳页）。
   Widget? _buildBottomNav(List<DomainModule> modules) {
-    if (_section == _TopSection.overview) return null;
+    // V4.5.4（+53）：启动首屏改概览后，单域形态（无 hub、无概览签）
+    // 的 _section 虽为 overview，底栏仍须照旧渲染（否则单测/降级
+    // 环境仓储页丢了底栏）。隐藏底栏只属于多域形态的概览签。
+    if (_multiDomain && _section == _TopSection.overview) return null;
     if (modules.isEmpty) return null;
     if (modules.length < 2) {
       final module = modules.first;

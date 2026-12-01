@@ -1,7 +1,9 @@
 // ignore_for_file: deprecated_member_use
 import '../data/bedding_database.dart';
 import '../data/dining_database.dart';
+import '../data/library_database.dart';
 import '../data/wardrobe_database.dart';
+import '../domain/library_catalog.dart';
 
 /// V4.3.1（+38 P0-2）备份导出前完整性校验。
 ///
@@ -290,13 +292,17 @@ class BackupIntegrity {
   /// V4.4.3（+42）：wardrobe=true 时走衣橱校验（wardrobe 分区独立表集）。
   /// V4.4.5（+44）：bedding=true 时走床品校验（bedding 分区独立表集）。
   /// V4.4.5（+44 餐饮）：dining=true 时走餐饮校验（dining 分区独立表集）。
+  /// V4.5.4（+53 图书馆）：library=true 时走图书馆校验（独立三表）。
   static void ensureValid(Map<String, Object?> backup,
       {required bool knowledge,
       bool wardrobe = false,
       bool bedding = false,
-      bool dining = false}) {
+      bool dining = false,
+      bool library = false}) {
     final List<String> issues;
-    if (dining) {
+    if (library) {
+      issues = validateLibraryBackup(backup);
+    } else if (dining) {
       issues = validateDiningBackup(backup);
     } else if (bedding) {
       issues = validateBeddingBackup(backup);
@@ -474,6 +480,66 @@ class BackupIntegrity {
       if (status != DiningDatabase.mealTodo &&
           status != DiningDatabase.mealEaten) {
         issues.add('dining_meals[$i] 状态异常（$status）');
+      }
+    }
+    return issues;
+  }
+
+  /// V4.5.4（+53 图书馆）：图书馆备份校验——三表外键指向存在 + 必填非空 +
+  /// 状态/评分区间合法；关联快照的 node_id 是**引用**不要求目标存在（快照
+  /// 模式：跨库引用失效由刷新时提示，备份照常带走）。
+  static List<String> validateLibraryBackup(Map<String, Object?> backup) {
+    final issues = <String>[];
+    Map<String, Object?> norm(Map<Object?, Object?> r) =>
+        <String, Object?>{for (final e in r.entries) '${e.key}': e.value};
+    List<Map<String, Object?>> rows(String key) =>
+        (backup[key] as List<Object?>? ?? const [])
+            .whereType<Map<Object?, Object?>>()
+            .map(norm)
+            .toList();
+
+    final books = rows(LibraryDatabase.tableBooks);
+    final readings = rows(LibraryDatabase.tableReadings);
+    final entries = rows(LibraryDatabase.tableEntries);
+    final bookIds = books.map((r) => r['id']).toSet();
+
+    for (var i = 0; i < books.length; i++) {
+      final r = books[i];
+      if (r['id'] == null) issues.add('library_books[$i] 缺 id');
+      if ((r['title'] as String? ?? '').trim().isEmpty) {
+        issues.add('library_books[$i]（id=${r['id']}）书名为空');
+      }
+      if ((r['author'] as String? ?? '').trim().isEmpty) {
+        issues.add('library_books[$i]（id=${r['id']}）作者为空');
+      }
+      if (!LibraryCatalog.statuses.contains(r['status'])) {
+        issues.add('library_books[$i] 阅读状态异常（${r['status']}）');
+      }
+      final rating = (r['rating'] as num?)?.toInt();
+      if (!LibraryCatalog.validRating(rating)) {
+        issues.add('library_books[$i] 评分异常（${r['rating']}）');
+      }
+    }
+    for (var i = 0; i < readings.length; i++) {
+      final r = readings[i];
+      if (!bookIds.contains(r['book_id'])) {
+        issues.add('library_readings[$i] 的 book_id=${r['book_id']} 指向不存在的图书');
+      }
+      final round = (r['round'] as num?)?.toInt();
+      if (round == null || round < 1) {
+        issues.add('library_readings[$i] 遍数序号非法（${r['round']}）');
+      }
+      if (r['started_at'] == null) {
+        issues.add('library_readings[$i] 缺开始日期');
+      }
+    }
+    for (var i = 0; i < entries.length; i++) {
+      final r = entries[i];
+      if (!bookIds.contains(r['book_id'])) {
+        issues.add('library_entries[$i] 的 book_id=${r['book_id']} 指向不存在的图书');
+      }
+      if (r['node_id'] == null) {
+        issues.add('library_entries[$i] 缺引用条目 ID（node_id）');
       }
     }
     return issues;

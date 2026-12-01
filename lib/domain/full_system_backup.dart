@@ -1,6 +1,7 @@
 import '../data/domain.dart';
 import '../data/bedding_database.dart';
 import '../data/dining_database.dart';
+import '../data/library_database.dart';
 import '../data/inventory_database.dart';
 import '../data/inventory_repository.dart';
 import '../data/knowledge_database.dart';
@@ -56,12 +57,14 @@ class FullSystemBackup {
     WardrobeDatabase? wardrobeStore,
     BeddingDatabase? beddingStore,
     DiningDatabase? diningStore,
+    LibraryDatabase? libraryStore,
   })  : _repositories =
             Map<InventoryDomain, InventoryRepository>.of(repositories),
         _knowledgeStore = knowledgeStore,
         _wardrobeStore = wardrobeStore,
         _beddingStore = beddingStore,
-        _diningStore = diningStore;
+        _diningStore = diningStore,
+        _libraryStore = libraryStore;
 
   final Map<InventoryDomain, InventoryRepository> _repositories;
 
@@ -81,6 +84,10 @@ class FullSystemBackup {
   /// 空壳）。餐饮独立 dining.db、独立备份分区（PM 完整回执第三部分）。
   final DiningDatabase? _diningStore;
 
+  /// V4.5.4（+53 图书馆）：图书馆读写口（null = library 分区恒空壳）。
+  /// 独立 library.db、独立备份分区（PM 完整回执第五部分）。
+  final LibraryDatabase? _libraryStore;
+
   /// 衣橱分区键（全系统备份 JSON 的 domains 键与分区 body 的 domain 字段）。
   static const String wardrobePartitionKey = 'wardrobe';
 
@@ -89,6 +96,9 @@ class FullSystemBackup {
 
   /// V4.4.5（+44 餐饮）：餐饮分区键（非枚举域，同 wardrobe 口径）。
   static const String diningPartitionKey = 'dining';
+
+  /// V4.5.4（+53 图书馆）：图书馆分区键（非枚举域，同 wardrobe 口径）。
+  static const String libraryPartitionKey = 'library';
 
   /// 全系统备份的类型标识（顶层 `kind` 字段）。
   static const String kindFullSystem = 'full_system';
@@ -175,6 +185,20 @@ class FullSystemBackup {
         'schemaVersion': DiningDatabase.version,
       };
     }
+    // V4.5.4（+53 图书馆）：library 分区——真数据或空壳（同款口径）。
+    if (_libraryStore != null) {
+      final body = await _libraryStore.exportBackup();
+      BackupIntegrity.ensureValid(body,
+          knowledge: false, wardrobe: false, bedding: false,
+          dining: false, library: true);
+      entries[libraryPartitionKey] = body;
+    } else {
+      entries[libraryPartitionKey] = <String, Object?>{
+        'app': 'home_inventory',
+        'domain': libraryPartitionKey,
+        'schemaVersion': LibraryDatabase.version,
+      };
+    }
     return <String, Object?>{
       'app': 'home_inventory',
       'kind': kindFullSystem,
@@ -227,7 +251,8 @@ class FullSystemBackup {
       final isWardrobe = key == wardrobePartitionKey;
       final isBedding = key == beddingPartitionKey;
       final isDining = key == diningPartitionKey;
-      if ((domain == null && !isWardrobe && !isBedding && !isDining) ||
+      final isLibrary = key == libraryPartitionKey;
+      if ((domain == null && !isWardrobe && !isBedding && !isDining && !isLibrary) ||
           (domain != null && !partitionDomains.contains(domain))) {
         throw ArgumentError.value(
           key,
@@ -275,7 +300,9 @@ class FullSystemBackup {
                   ? BeddingDatabase.version
                   : isDining
                       ? DiningDatabase.version
-                      : InventoryDatabase.currentSchemaVersion;
+                      : isLibrary
+                          ? LibraryDatabase.version
+                          : InventoryDatabase.currentSchemaVersion;
       if (schemaVersion == null || schemaVersion > maxVersion) {
         throw ArgumentError.value(
           schemaVersion,
@@ -312,6 +339,10 @@ class FullSystemBackup {
           await _diningStore.restoreBackup(entry.value);
           continue;
         }
+        if (key == libraryPartitionKey && _libraryStore != null) {
+          await _libraryStore.restoreBackup(entry.value);
+          continue;
+        }
         final extraKeys = entry.value.keys
             .where((k) =>
                 k != 'app' && k != 'domain' && k != 'schemaVersion')
@@ -325,7 +356,9 @@ class FullSystemBackup {
                       ? '（床品库尚未启用）'
                       : key == diningPartitionKey
                           ? '（餐饮库尚未启用）'
-                          : '（该区域在当前应用未启用）';
+                          : key == libraryPartitionKey
+                              ? '（图书馆库尚未启用）'
+                              : '（该区域在当前应用未启用）';
           throw ArgumentError.value(
             key,
             'domains',
@@ -396,6 +429,22 @@ class FullSystemBackup {
               (b[DiningDatabase.tableMeals] as List?)?.length ?? 0;
           lines.add('餐饮：$recipeCount 道菜谱 / $ingredientCount 项食材 / '
               '$toolCount 件厨具 / $mealCount 条饮食记录');
+        }
+        continue;
+      }
+      // V4.5.4（+53 图书馆）：library 分区单独描述。
+      if ('${entry.key}' == libraryPartitionKey && body is Map) {
+        final b = <String, Object?>{
+          for (final e in body.entries) '${e.key}': e.value,
+        };
+        if (!b.containsKey(LibraryDatabase.tableBooks)) {
+          lines.add('图书馆：暂无数据（备份通道已就绪，图书馆启用后自动纳入）');
+        } else {
+          final bookCount = (b[LibraryDatabase.tableBooks] as List?)?.length ?? 0;
+          final roundCount =
+              (b[LibraryDatabase.tableReadings] as List?)?.length ?? 0;
+          final refCount = (b[LibraryDatabase.tableEntries] as List?)?.length ?? 0;
+          lines.add('图书馆：$bookCount 本 / $roundCount 遍记录 / $refCount 条关联');
         }
         continue;
       }

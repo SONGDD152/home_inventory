@@ -126,9 +126,10 @@ void main() {
     // V4.4.3（+42 衣橱）：wardrobe 空壳分区恒在（四域 JSON）。
     // V4.4.5（+44 衣寝返工）：bedding 空壳分区恒在（五域 JSON）。
     // V4.4.5（+44 餐饮）：dining 空壳分区恒在（六域 JSON）。
+    // V4.5.4（+53 图书馆）：library 空壳分区恒在（七域 JSON）。
     expect(domains.keys.toSet(),
         <String>{'life', 'work', 'knowledge', 'wardrobe', 'bedding',
-            'dining'});
+            'dining', 'library'});
     expect((domains['life']! as Map<String, Object?>)['domain'], 'life');
     expect((domains['work']! as Map<String, Object?>)['domain'], 'work');
     expect((domains['knowledge']! as Map<String, Object?>)['domain'],

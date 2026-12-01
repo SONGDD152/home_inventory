@@ -1,6 +1,7 @@
 import 'package:sqflite/sqflite.dart';
 
 import 'domain.dart';
+import 'library_database.dart';
 
 /// V4.3（+37 知识库功能）：知识域数据库（`knowledge.db`）。
 ///
@@ -46,7 +47,7 @@ import 'domain.dart';
 /// 9 学科根节点 + 创作表达下 4 个系统预置主题。重复启动不产生重复；
 /// **用户删掉的根节点不被 seed 复活**（判重时把软删行也算「已存在」）。
 /// 4 个预置主题 `is_system=1`：可改名、不可删。
-class KnowledgeDatabase {
+class KnowledgeDatabase implements LibrarySnapshotSource {
   KnowledgeDatabase({DatabaseFactory? injectedFactory, String? injectedPath})
       : _injectedFactory = injectedFactory,
         _injectedPath = injectedPath;

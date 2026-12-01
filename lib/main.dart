@@ -9,6 +9,7 @@ import 'data/bedding_database.dart';
 import 'data/dining_database.dart';
 import 'data/inventory_database.dart';
 import 'data/knowledge_database.dart';
+import 'data/library_database.dart';
 import 'data/report_state_store.dart';
 import 'data/wardrobe_database.dart';
 import 'domain/domain_hub.dart';
@@ -54,6 +55,10 @@ Future<void> main() async {
   // V4.4.5（+44 餐饮）：独立第六物理库 dining.db——餐饮独立模块
   //（四表：菜谱/食材/厨具/餐食记录），左抽屉四签（今日饮食默认）。
   final dining = DiningDatabase();
+  // V4.5.4（+53 图书馆）：独立第七物理库 library.db（三表：图书/遍数/
+  // 关联快照）——不进 InventoryDomain 枚举、不注册 hub（同 wardrobe 口径），
+  // 入口嵌在知识区第 3 页签。知识库作快照源（刷新按引用 ID 重拉正文/批注/回顾）。
+  final library = LibraryDatabase(snapshotSource: knowledge);
   final hub = DomainHub(
     life: life,
     work: work,
@@ -107,6 +112,7 @@ Future<void> main() async {
     wardrobeStore: wardrobe,
     beddingStore: bedding,
     diningStore: dining,
+    libraryStore: library,
   ));
 
   // 补生成不阻塞首帧：失败也不影响 App（日报只是附加功能）。
@@ -132,6 +138,7 @@ class HomeInventoryApp extends StatelessWidget {
     this.wardrobeStore,
     this.beddingStore,
     this.diningStore,
+    this.libraryStore,
   });
 
   final InventoryDatabase database;
@@ -154,6 +161,9 @@ class HomeInventoryApp extends StatelessWidget {
   /// V4.4.5（+44 餐饮）餐饮读写口（null = 餐饮模块保持占位页）。
   final DiningDatabase? diningStore;
 
+  /// V4.5.4（+53）图书馆读写口（null = 知识区不显示图书馆页签）。
+  final LibraryDatabase? libraryStore;
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
@@ -169,6 +179,7 @@ class HomeInventoryApp extends StatelessWidget {
         wardrobeStore: wardrobeStore,
         beddingStore: beddingStore,
         diningStore: diningStore,
+        libraryStore: libraryStore,
       ),
     );
   }

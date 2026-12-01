@@ -6,7 +6,9 @@ import 'package:flutter/material.dart';
 
 import '../data/backup_gateway.dart';
 import '../data/knowledge_database.dart';
+import '../data/library_database.dart';
 import '../domain/knowledge_export.dart';
+import 'library_page.dart';
 import 'text_length_hint.dart';
 
 /// V4.4.2（+41 P2-2）：跨域引用候选（只读快照，不写对方库）。
@@ -55,6 +57,7 @@ class KnowledgePage extends StatefulWidget {
     required this.store,
     this.gateway,
     this.refCandidatesLoader,
+    this.libraryStore,
   });
 
   /// 知识库读写口（组合根注入；本页不持仓储、不碰 life/work）。
@@ -66,6 +69,10 @@ class KnowledgePage extends StatefulWidget {
   /// V4.4.2（+41 P2-2）：跨域引用候选源（只读；null = 无源时引用区只展示不添加）。
   final RefCandidatesLoader? refCandidatesLoader;
 
+  /// V4.5.4（+53 图书馆）：图书馆读写口（null = 图书馆页签不显示）。
+  /// 图书馆独立 library.db，页签嵌在知识区第 3 位（不占顶栏栏位）。
+  final LibraryDatabase? libraryStore;
+
   @override
   State<KnowledgePage> createState() => _KnowledgePageState();
 }
@@ -73,7 +80,7 @@ class KnowledgePage extends StatefulWidget {
 class _KnowledgePageState extends State<KnowledgePage>
     with SingleTickerProviderStateMixin {
   late final TabController _tabController =
-      TabController(length: 3, vsync: this);
+      TabController(length: widget.libraryStore == null ? 3 : 4, vsync: this);
 
   /// 搜索关键词（树视图页签）。
   String _searchQuery = '';
@@ -1770,25 +1777,32 @@ class _KnowledgePageState extends State<KnowledgePage>
 
   @override
   Widget build(BuildContext context) {
+    final library = widget.libraryStore;
     return DefaultTabController(
-      length: 3,
+      length: library == null ? 3 : 4,
       child: Column(
         children: <Widget>[
           TabBar(
             key: const Key('knowledge_tabs'),
             controller: _tabController,
-            tabs: const <Widget>[
-              Tab(
+            tabs: <Widget>[
+              const Tab(
                 key: Key('knowledge_tab_timeline'),
                 icon: Icon(Icons.today_outlined),
                 text: '今日学习',
               ),
-              Tab(
+              const Tab(
                 key: Key('knowledge_tab_tree'),
                 icon: Icon(Icons.account_tree_outlined),
                 text: '知识系统',
               ),
-              Tab(
+              if (library != null)
+                const Tab(
+                  key: Key('knowledge_tab_library'),
+                  icon: Icon(Icons.library_books_outlined),
+                  text: '图书馆',
+                ),
+              const Tab(
                 key: Key('knowledge_tab_creative'),
                 icon: Icon(Icons.edit_note_outlined),
                 text: '创作表达',
@@ -1801,6 +1815,8 @@ class _KnowledgePageState extends State<KnowledgePage>
               children: <Widget>[
                 _buildTimelineTab(),
                 _buildTreeTab(),
+                if (library != null)
+                  LibraryPage(store: library, knowledgeStore: widget.store),
                 _buildCreativeTab(),
               ],
             ),

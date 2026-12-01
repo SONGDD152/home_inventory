@@ -70,7 +70,9 @@ void main() {
     final dir = _tmpDir('full');
     final attachment = PhotoAttachment(docsPathProvider: () async => dir.path);
     final payload = <int>[1, 2, 3];
-    for (final domain in PhotoAttachment.domainFolders.keys) {
+    // V4.5.4（+53 图书馆）：本例覆盖四域（新增 library 封面域）。
+    const domainsUnderTest = <String>['wardrobe', 'bedding', 'dining', 'library'];
+    for (final domain in domainsUnderTest) {
       final folder = PhotoAttachment.domainFolders[domain]!;
       final d = Directory('${dir.path}${Platform.pathSeparator}$folder');
       await d.create(recursive: true);
@@ -97,9 +99,15 @@ void main() {
             <String, Object?>{'photo_path': 'same.jpg'},
           ],
         },
+        // V4.5.4（+53）：图书馆分区封面随包打包。
+        'library': <String, Object?>{
+          'library_books': <Map<String, Object?>>[
+            <String, Object?>{'photo_path': 'same.jpg'},
+          ],
+        },
       },
     };
-    expect(await attachment.attach(backup), 3);
+    expect(await attachment.attach(backup), 4);
     for (final d in PhotoAttachment.domainFolders.values) {
       final folder = Directory('${dir.path}${Platform.pathSeparator}$d');
       for (final f in folder.listSync()) {
@@ -107,8 +115,8 @@ void main() {
       }
     }
     final decoded = jsonDecode(jsonEncode(backup)) as Map<String, Object?>;
-    expect(await attachment.restore(decoded), 3);
-    for (final domain in PhotoAttachment.domainFolders.keys) {
+    expect(await attachment.restore(decoded), 4);
+    for (final domain in domainsUnderTest) {
       final folder = PhotoAttachment.domainFolders[domain]!;
       final back = await File('${dir.path}${Platform.pathSeparator}$folder'
               '${Platform.pathSeparator}same.jpg')

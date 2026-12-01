@@ -30,6 +30,8 @@ class PhotoAttachment {
     'wardrobe': 'wardrobe_photos',
     'bedding': 'bedding_photos',
     'dining': 'dining_photos',
+    // V4.5.4（+53 图书馆）：封面随备份打包（PM 完整回执第五部分）。
+    'library': 'library_covers',
   };
 
   final Future<String> Function() _docsPathProvider;

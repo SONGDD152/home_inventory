@@ -12,6 +12,7 @@ import '../data/excel_exporter.dart';
 import '../data/inventory_repository.dart';
 import '../data/item_docx_exporter.dart';
 import '../data/knowledge_database.dart';
+import '../data/library_database.dart';
 import '../data/photo_attachment.dart';
 import '../data/bedding_database.dart';
 import '../data/dining_database.dart';
@@ -59,6 +60,7 @@ class DataManagementView extends StatefulWidget {
     this.wardrobeStore,
     this.beddingStore,
     this.diningStore,
+    this.libraryStore,
   });
 
   /// 生活区仓储（生活区备份/恢复/Excel/Word 的对象）。
@@ -95,6 +97,9 @@ class DataManagementView extends StatefulWidget {
 
   /// V4.4.5（+44 餐饮）：餐饮库实例；null = 餐饮区按钮保持置灰。
   final DiningDatabase? diningStore;
+
+  /// V4.5.4（+53）：图书馆读写口（null = 图书馆备份区隐藏）。
+  final LibraryDatabase? libraryStore;
 
   @override
   State<DataManagementView> createState() => _DataManagementViewState();
@@ -272,6 +277,73 @@ class _DataManagementViewState extends State<DataManagementView> {
     final store = widget.diningStore;
     if (store == null) return;
     await _saveModuleBackup('餐饮', store.exportBackup);
+  }
+
+  // ---- V4.5.4（+53 图书馆）：独立备份/恢复区（封面随包打包由网关统一处理） ----
+
+  Future<void> _saveLibraryBackup() async {
+    final store = widget.libraryStore;
+    if (store == null) return;
+    await _saveModuleBackup('图书馆', store.exportBackup);
+  }
+
+  Future<void> _shareLibraryBackup() async {
+    final store = widget.libraryStore;
+    if (store == null) return;
+    setState(() => _busy = true);
+    try {
+      final backup = await store.exportBackup();
+      final backupJson = jsonEncode(backup);
+      final path = await _gateway.writeBackupFile(backupJson);
+      await _gateway.shareFile(path);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('图书馆备份已生成：${path.split('/').last} · '
+            '${backupSizeHint(utf8.encode(backupJson).length)}')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('导出失败：$e')),
+      );
+    }
+    if (!mounted) return;
+    setState(() => _busy = false);
+  }
+
+  Future<void> _restoreLibrary() async {
+    final store = widget.libraryStore;
+    if (store == null) return;
+    final path = await _gateway.pickBackupFile();
+    if (!mounted || path == null) return;
+    setState(() => _busy = true);
+    try {
+      final content = await _gateway.readBackupFile(path);
+      final data = jsonDecode(content) as Map<String, Object?>;
+      await store.restoreBackup(data);
+      if (!mounted) return;
+      final b = await store.exportBackup();
+      final rows = <String>[
+        LibraryDatabase.tableBooks,
+        LibraryDatabase.tableReadings,
+        LibraryDatabase.tableEntries,
+      ].fold<int>(0, (a, t) => a + ((b[t] as List<Object?>?) ?? const <Object?>[]).length);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('图书馆已恢复：$rows 行')),
+      );
+    } on ArgumentError catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.message is String ? e.message : '恢复被拒绝')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('恢复失败：$e')),
+      );
+    }
+    if (!mounted) return;
+    setState(() => _busy = false);
   }
 
   // ---- 区块构建 ----
@@ -933,6 +1005,63 @@ class _DataManagementViewState extends State<DataManagementView> {
                       style: TextStyle(fontSize: 12, color: Colors.grey),
                     ),
                   ),
+              ],
+            ),
+          ),
+          const Divider(),
+          // ---- 区⑧：图书馆区（V4.5.4 +53：注入 libraryStore 即解锁）----
+          Container(
+            key: const Key('data_section_library'),
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                _sectionHeader('图书馆区',
+                    note: widget.libraryStore != null
+                        ? '图书馆数据（图书/遍数/关联快照）的备份/恢复（独立 library.db，封面随包打包）；全系统备份文件也包含图书馆分区。'
+                        : '图书馆启用后，这里的备份/恢复自动生效；全系统备份文件已预留图书馆分区。'),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: GestureDetector(
+                        onLongPress: (widget.libraryStore != null && !_busy)
+                            ? _shareLibraryBackup
+                            : null,
+                        child: FilledButton.tonalIcon(
+                          key: Key(widget.libraryStore != null
+                              ? 'data_library_backup'
+                              : 'data_library_backup_disabled'),
+                          onPressed: (widget.libraryStore != null && !_busy)
+                              ? _saveLibraryBackup
+                              : null,
+                          icon: const Icon(Icons.ios_share),
+                          label: const Text('图书馆备份'),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        key: Key(widget.libraryStore != null
+                            ? 'data_library_restore'
+                            : 'data_library_restore_disabled'),
+                        onPressed: (widget.libraryStore != null && !_busy)
+                            ? _restoreLibrary
+                            : null,
+                        icon: const Icon(Icons.restore),
+                        label: const Text('图书馆恢复'),
+                      ),
+                    ),
+                  ],
+                ),
+                const Padding(
+                  padding: EdgeInsets.only(top: 6),
+                  child: Text(
+                    '点击备份=保存到手机 · 长按=分享给好友',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 12, color: Colors.grey),
+                  ),
+                ),
               ],
             ),
           ),

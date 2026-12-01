@@ -12,6 +12,7 @@ import '../data/inventory_database.dart';
 import '../data/inventory_repository.dart';
 import '../data/item.dart';
 import '../data/knowledge_database.dart';
+import '../data/library_database.dart';
 import '../data/bedding_database.dart';
 import '../data/dining_database.dart';
 import '../data/normalize.dart';
@@ -68,6 +69,7 @@ class HomePage extends StatefulWidget {
     this.wardrobeStore,
     this.beddingStore,
     this.diningStore,
+    this.libraryStore,
   });
 
   final InventoryRepository repository;
@@ -92,6 +94,9 @@ class HomePage extends StatefulWidget {
   /// V4.4.5（+44 餐饮）：餐饮读写口（null = 餐饮模块保持建设中占位、
   /// 概况餐饮段为 0；生产组合根必注入）。
   final DiningDatabase? diningStore;
+
+  /// V4.5.4（+53）：图书馆读写口（null = 知识区不显示图书馆页签）。
+  final LibraryDatabase? libraryStore;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -2599,6 +2604,8 @@ class _HomePageState extends State<HomePage> {
             // V4.4.2（+41 P2-2）：跨域引用候选源——只读装配 life/work 的
             // 物品+日程，绝不写对方库；无 hub 时 null=引用区只展示不添加。
             refCandidatesLoader: widget.hub == null ? null : _loadRefCandidates,
+            // V4.5.4（+53）：图书馆页签（独立 library.db，嵌知识区第 3 位）。
+            libraryStore: widget.libraryStore,
           );
         }
         return BuildingPlaceholderPage(
@@ -2864,6 +2871,8 @@ class _HomePageState extends State<HomePage> {
             beddingStore: widget.beddingStore,
             // V4.4.5（+44 餐饮）：注入 diningStore（餐饮独立备份区）。
             diningStore: widget.diningStore,
+            // V4.5.4（+53 图书馆）：独立备份区。
+            libraryStore: widget.libraryStore,
             fullSystem: FullSystemBackup(
               repositories: _storageRepositories(),
               knowledgeStore: widget.knowledgeStore,
@@ -2871,6 +2880,8 @@ class _HomePageState extends State<HomePage> {
               beddingStore: widget.beddingStore,
               // V4.4.5（+44 餐饮）：dining 分区（四域→五域 JSON）。
               diningStore: widget.diningStore,
+              // V4.5.4（+53 图书馆）：library 分区 + 独立备份区。
+              libraryStore: widget.libraryStore,
             ),
           )
         : DataManagementView(

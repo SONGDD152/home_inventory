@@ -47,7 +47,9 @@ void main() {
   test('源码级锁⑤：应用标题与导出文件名前缀 = 小本本', () {
     expect(File('lib/main.dart').readAsStringSync(), contains("title: '小本本'"));
     final report = File('lib/ui/daily_report_page.dart').readAsStringSync();
-    expect(report, contains("'小本本日报-"));
+    // +51 周期化：文件名前缀改拼接式 `'小本本$label-'`，日报时 label=日报，
+    // 周/月/年报各自带周期戳，均保留「小本本」前缀。
+    expect(report, contains(r"return '小本本$label-$stamp.$ext';"));
     final backup = File('lib/ui/backup_actions.dart').readAsStringSync();
     expect(backup, contains("return '小本本-\${widget.domain.storageLabel}-"));
   });

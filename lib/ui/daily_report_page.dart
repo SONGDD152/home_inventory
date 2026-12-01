@@ -35,6 +35,8 @@ class _DailyReportPageState extends State<DailyReportPage> {
   final TextEditingController _controller = TextEditingController();
   bool _loading = true;
   bool _busy = false;
+  // V4.5.2（+51）：日报/周报/月报/年报切换，默认日报（旧行为不变）。
+  ReportPeriod _period = ReportPeriod.day;
 
   BackupGateway get _gateway => widget.gateway ?? SystemBackupGateway();
 
@@ -50,21 +52,40 @@ class _DailyReportPageState extends State<DailyReportPage> {
     super.dispose();
   }
 
+  /// 当前周期的保存 key（周/月/年报加前缀，互不覆盖、也不覆盖日报）。
+  String get _reportKey {
+    final day = DailyReportService.formatDate(_date);
+    return switch (_period) {
+      ReportPeriod.day => day,
+      ReportPeriod.week => 'week:$day',
+      ReportPeriod.month => 'month:$day',
+      ReportPeriod.year => 'year:$day',
+    };
+  }
+
   Future<void> _load() async {
     setState(() => _loading = true);
-    final key = DailyReportService.formatDate(_date);
     var content = '';
-    final existing = await widget.service.reminders.getDailyReport(key);
+    final existing = await widget.service.reminders.getDailyReport(_reportKey);
     if (existing != null) {
       content = existing.contentMd;
     } else {
-      content = await widget.service.buildContent(_date);
+      content = _period == ReportPeriod.day
+          ? await widget.service.buildContent(_date)
+          : await widget.service.buildPeriodContent(_period, _date);
     }
     if (!mounted) return;
     setState(() {
       _controller.text = content;
       _loading = false;
     });
+  }
+
+  /// 切换周期：保存 key 与正文都随周期重取（编辑不串档）。
+  Future<void> _switchPeriod(ReportPeriod p) async {
+    if (p == _period) return;
+    setState(() => _period = p);
+    await _load();
   }
 
   Future<void> _pickDate() async {
@@ -77,6 +98,14 @@ class _DailyReportPageState extends State<DailyReportPage> {
   /// V4.5.2（+51）：导出日期选择——与「查看日期」分开，
   /// 导出时弹日历选哪天，选中日期只用于本次导出，不改页面当前 [_date]。
   /// 取消（返回 null）= 不导出。
+  /// 导出文件名：日报沿用旧格式 `小本本日报-yyyy-MM-dd.ext`（回归锁），
+  /// 周/月/年报按周期键命名，互不覆盖。
+  String _fileName(DateTime date, String ext) {
+    final stamp = DailyReportService.periodFileStamp(_period, date);
+    final label = DailyReportService.periodLabel(_period);
+    return '小本本$label-$stamp.$ext';
+  }
+
   Future<DateTime?> _pickExportDate() =>
       _pickDateFrom(_date);
 
@@ -90,7 +119,7 @@ class _DailyReportPageState extends State<DailyReportPage> {
   Future<void> _save() async {
     setState(() => _busy = true);
     await widget.service.reminders.saveDailyReport(
-      DailyReportService.formatDate(_date),
+      _reportKey,
       _controller.text,
     );
     if (!mounted) return;
@@ -105,9 +134,9 @@ class _DailyReportPageState extends State<DailyReportPage> {
     if (exportDate == null || !mounted) return;
     setState(() => _busy = true);
     try {
-      final bytes = await widget.service.buildMarkdown(exportDate);
-      final name =
-          '小本本日报-${DailyReportService.formatDate(exportDate)}.md';
+      final bytes = await widget.service.buildMarkdown(exportDate,
+          period: _period);
+      final name = _fileName(exportDate, 'md');
       final saved = await _gateway.saveBytesToDevice(name, bytes);
       if (!mounted) return;
       if (saved != null) {
@@ -130,9 +159,9 @@ class _DailyReportPageState extends State<DailyReportPage> {
     if (exportDate == null || !mounted) return;
     setState(() => _busy = true);
     try {
-      final bytes = await widget.service.buildDocx(exportDate);
-      final name =
-          '小本本日报-${DailyReportService.formatDate(exportDate)}.docx';
+      final bytes = await widget.service.buildDocx(exportDate,
+          period: _period);
+      final name = _fileName(exportDate, 'docx');
       final saved = await _gateway.saveBytesToDevice(name, bytes);
       if (!mounted) return;
       if (saved != null) {
@@ -173,7 +202,22 @@ class _DailyReportPageState extends State<DailyReportPage> {
               padding: const EdgeInsets.all(16),
               child: Column(
                 children: <Widget>[
-                  Text('日期：${DailyReportService.formatDate(_date)}',
+                  // V4.5.2（+51）：日报/周报/月报/年报切换。
+                  Wrap(
+                    spacing: 6,
+                    children: <Widget>[
+                      for (final p in DailyReportService.allPeriods)
+                        ChoiceChip(
+                          key: Key('report_period_${p.name}'),
+                          label: Text(DailyReportService.periodLabel(p),
+                              style: const TextStyle(fontSize: 12)),
+                          selected: _period == p,
+                          onSelected: (_) => _switchPeriod(p),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(DailyReportService.periodTitle(_period, _date),
                       key: const Key('report_date_label')),
                   const SizedBox(height: 8),
                   Expanded(

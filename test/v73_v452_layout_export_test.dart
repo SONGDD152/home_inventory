@@ -25,13 +25,11 @@ void main() {
       expect(src.contains('final exportDate = await _pickExportDate();'), isTrue);
       // 取消 = 不导出；选中日期参与字节与文件名，不碰页面 _date。
       expect(src.contains('if (exportDate == null || !mounted) return;'), isTrue);
-      expect(src.contains('widget.service.buildMarkdown(exportDate)'), isTrue);
-      expect(src.contains('widget.service.buildDocx(exportDate)'), isTrue);
-      expect(
-          src.contains('DailyReportService.formatDate(exportDate)}.md'), isTrue);
-      expect(
-          src.contains('DailyReportService.formatDate(exportDate)}.docx'),
-          isTrue);
+      // +51 周期版：导出带 period 参数，文件名走 _fileName（日报格式不变）。
+      expect(src.contains('widget.service.buildMarkdown(exportDate,\n          period: _period)'), isTrue);
+      expect(src.contains('widget.service.buildDocx(exportDate,\n          period: _period)'), isTrue);
+      expect(src.contains("final name = _fileName(exportDate, 'md');"), isTrue);
+      expect(src.contains("final name = _fileName(exportDate, 'docx');"), isTrue);
     });
   });
 
@@ -256,12 +254,13 @@ void main() {
     test('页面日期标签独立渲染，不进正文；导出仍按选中的日期', () {
       final ui = _readCode('lib/ui/daily_report_page.dart');
       expect(ui.contains("Key('report_date_label')"), isTrue);
-      expect(ui.contains("Text('日期：\${DailyReportService.formatDate(_date)}'"),
+      // +51 周期版：标签走 periodTitle（日报=日期、周/月/年=区间）。
+      expect(ui.contains('DailyReportService.periodTitle(_period, _date)'),
           isTrue);
       // 正文框内容仍来自 buildContent / 已保存正文，导出按 exportDate。
       expect(ui.contains('widget.service.buildContent(_date)'), isTrue);
-      expect(ui.contains('widget.service.buildMarkdown(exportDate)'), isTrue);
-      expect(ui.contains('widget.service.buildDocx(exportDate)'), isTrue);
+      expect(ui.contains('widget.service.buildMarkdown(exportDate,\n          period: _period)'), isTrue);
+      expect(ui.contains('widget.service.buildDocx(exportDate,\n          period: _period)'), isTrue);
     });
   });
 

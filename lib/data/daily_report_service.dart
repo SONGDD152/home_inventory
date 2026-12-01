@@ -101,6 +101,83 @@ class DailyReportService {
     return '$h:$m';
   }
 
+  /// V4.5.2（+51）：报告周期（日报/周报/月报/年报）。
+  /// 周=周一起 7 天；月=自然月；年=自然年。纯枚举，无 IO。
+  static const List<ReportPeriod> allPeriods = <ReportPeriod>[
+    ReportPeriod.day,
+    ReportPeriod.week,
+    ReportPeriod.month,
+    ReportPeriod.year,
+  ];
+
+  /// 周期标签（UI 切换 chips + 正文标题用）。
+  static String periodLabel(ReportPeriod p) => switch (p) {
+        ReportPeriod.day => '日报',
+        ReportPeriod.week => '周报',
+        ReportPeriod.month => '月报',
+        ReportPeriod.year => '年报',
+      };
+
+  /// 周期边界：给定区间内任一日期，返回该周期的 [start, end)（end 不含）。
+  /// 周从周一 00:00 起算；月从 1 号；年从 1 月 1 号。纯函数可测。
+  static List<DateTime> periodRange(ReportPeriod period, DateTime date) {
+    final d = DateTime(date.year, date.month, date.day);
+    switch (period) {
+      case ReportPeriod.day:
+        return <DateTime>[d, d.add(const Duration(days: 1))];
+      case ReportPeriod.week:
+        final monday = d.subtract(Duration(days: d.weekday - 1));
+        return <DateTime>[monday, monday.add(const Duration(days: 7))];
+      case ReportPeriod.month:
+        return <DateTime>[
+          DateTime(d.year, d.month),
+          DateTime(d.year, d.month + 1),
+        ];
+      case ReportPeriod.year:
+        return <DateTime>[DateTime(d.year), DateTime(d.year + 1)];
+    }
+  }
+
+  /// 周期正文标题（如「小本本周报 · 2026-W49（11-30~12-06）」）。
+  static String periodTitle(ReportPeriod period, DateTime date) {
+    final key = formatDate(date);
+    final range = periodRange(period, date);
+    final span = '${formatDate(range[0])}~${formatDate(
+          range[1].subtract(const Duration(days: 1)),
+        )}';
+    return switch (period) {
+      ReportPeriod.day => '小本本日报 · $key',
+      ReportPeriod.week =>
+        '小本本周报 · ${_isoWeekKey(range[0])}（$span）',
+      ReportPeriod.month => '小本本月报 · ${date.year}-${_pad(date.month)}（$span）',
+      ReportPeriod.year => '小本本年报 · ${date.year}（$span）',
+    };
+  }
+
+  /// 文件名键：日报 yyyy-MM-dd；周报 yyyy-Www；月报 yyyy-MM；年报 yyyy。
+  static String periodFileStamp(ReportPeriod period, DateTime date) =>
+      switch (period) {
+        ReportPeriod.day => formatDate(date),
+        ReportPeriod.week =>
+          _isoWeekKey(periodRange(ReportPeriod.week, date)[0]),
+        ReportPeriod.month => '${date.year}-${_pad(date.month)}',
+        ReportPeriod.year => '${date.year}',
+      };
+
+  static String _pad(int n) => n.toString().padLeft(2, '0');
+
+  /// ISO 周键 `yyyy-Www`（周一的 ISO week number）。
+  static String _isoWeekKey(DateTime monday) {
+    // ISO 8601：该周四所在年即 iso 年；第 1 周含首个周四。
+    final thursday = monday.add(const Duration(days: 3));
+    final isoYear = thursday.year;
+    final jan4 = DateTime(isoYear, 1, 4);
+    final week1Monday =
+        jan4.subtract(Duration(days: jan4.weekday - 1));
+    final week = monday.difference(week1Monday).inDays ~/ 7 + 1;
+    return '$isoYear-W${_pad(week)}';
+  }
+
   /// 每天首次打开 App 时调用：昨天没日报就补生成，返回是否真的生成了。
   ///
   /// 判重：已处理过的日期集合里**已有昨天** → 跳过（连开 20 次只生成 1 次；
@@ -191,34 +268,16 @@ class DailyReportService {
     }
     buffer.writeln();
 
-    // ② 当日仓储动态
+    // ② 当日仓储动态（复用周期口径的 [dynamicsInRange]，区间=当天）。
     buffer.writeln('五、仓储动态：');
     final dayStart = DateTime(date.year, date.month, date.day);
     final dayEnd = dayStart.add(const Duration(days: 1));
-    final startMs = dayStart.millisecondsSinceEpoch;
-    final endMs = dayEnd.millisecondsSinceEpoch;
-    final dynamics = <String>[];
-    final loans = await storage.getAllLoans();
-    for (final loan in loans) {
-      if (loan.borrowedAt >= startMs && loan.borrowedAt < endMs) {
-        dynamics.add('- 借出：${loan.itemName} → ${loan.borrowerName}（${loan.quantity} 个）');
-      }
-      final returned = loan.returnedAt;
-      if (returned != null && returned >= startMs && returned < endMs) {
-        dynamics.add('- 归还：${loan.itemName} ← ${loan.borrowerName}');
-      }
-    }
-    final discards = await storage.getDiscards(includeRestored: true);
-    for (final discard in discards) {
-      if (discard.discardedAt >= startMs && discard.discardedAt < endMs) {
-        dynamics.add('- 废弃：${discard.itemName}（${discard.quantity} 个）');
-      }
-    }
+    final dynamics = await dynamicsInRange(dayStart, dayEnd);
     if (dynamics.isEmpty) {
       buffer.writeln('今日没有仓储变动');
     } else {
       for (final line in dynamics) {
-        buffer.writeln(line.replaceFirst(RegExp(r'^- '), ''));
+        buffer.writeln(line);
       }
     }
     buffer.writeln();
@@ -243,6 +302,195 @@ class DailyReportService {
     }
 
     return buffer.toString();
+  }
+
+  /// 周期内仓储动态（借出/归还/废弃），按 [start, end) 过滤，返回可直写正文的行。
+  /// 日报与周/月/年报共用此口径（+51 抽取，避免两处漂移）。
+  Future<List<String>> dynamicsInRange(DateTime start, DateTime end) async {
+    final startMs = start.millisecondsSinceEpoch;
+    final endMs = end.millisecondsSinceEpoch;
+    final dynamics = <String>[];
+    final loans = await storage.getAllLoans();
+    for (final loan in loans) {
+      if (loan.borrowedAt >= startMs && loan.borrowedAt < endMs) {
+        dynamics.add('借出：${loan.itemName} → ${loan.borrowerName}（${loan.quantity} 个）');
+      }
+      final returned = loan.returnedAt;
+      if (returned != null && returned >= startMs && returned < endMs) {
+        dynamics.add('归还：${loan.itemName} ← ${loan.borrowerName}');
+      }
+    }
+    final discards = await storage.getDiscards(includeRestored: true);
+    for (final discard in discards) {
+      if (discard.discardedAt >= startMs && discard.discardedAt < endMs) {
+        dynamics.add('废弃：${discard.itemName}（${discard.quantity} 个）');
+      }
+    }
+    return dynamics;
+  }
+
+  /// 周期汇总（V4.5.2 +51 周报/月报/年报，实时汇总那段时间的记录）。
+  ///
+  /// 与日报同一套中文编号六段式，区别：
+  /// * 四段待办按**周期区间**聚合（完成=done_at 落在区间；未完成=due 落在区间
+  ///   且未处理；进行中=当前仍 in_progress；下期前瞻=紧接的等长区间 due）；
+  /// * 仓储动态走 [dynamicsInRange]（同一口径）；
+  /// * 账目快照取**当前**读数（数据层不存历史快照，标注为「当前」不冒充历史）；
+  /// * 知识段取区间内 learned_at，作「七、」有则显示。
+  Future<String> buildPeriodContent(ReportPeriod period, DateTime date) async {
+    final range = periodRange(period, date);
+    final start = range[0];
+    final end = range[1];
+    final nextEnd = end.add(end.difference(start));
+    final label = periodLabel(period);
+    final buffer = StringBuffer();
+    buffer.writeln('# ${periodTitle(period, date)}');
+    buffer.writeln();
+
+    final all = await _loadAllItems();
+    final startMs = start.millisecondsSinceEpoch;
+    final endMs = end.millisecondsSinceEpoch;
+    final nextEndMs = nextEnd.millisecondsSinceEpoch;
+    int? dayOf(TodoAgendaItem i) {
+      final due = i.sourceDueAt;
+      return due == null ? null : TodoAgenda.dateOnly(due);
+    }
+    final todayKey = TodoAgenda.dateOnly(startMs);
+    final endKey = TodoAgenda.dateOnly(endMs - 1);
+    final nextKey = TodoAgenda.dateOnly(endMs);
+    final nextEndKey = TodoAgenda.dateOnly(nextEndMs - 1);
+
+    final pending = all
+        .where((i) =>
+            !i.isDone &&
+            !i.isInProgress &&
+            dayOf(i) != null &&
+            dayOf(i)! >= todayKey &&
+            dayOf(i)! <= endKey)
+        .toList();
+    final inProgress = all.where((i) => i.isInProgress).toList();
+    final done = all
+        .where((i) =>
+            i.doneAt != null &&
+            i.doneAt! >= startMs &&
+            i.doneAt! < endMs)
+        .toList();
+    final upcoming = all
+        .where((i) =>
+            !i.isDone &&
+            !i.isInProgress &&
+            dayOf(i) != null &&
+            dayOf(i)! >= nextKey &&
+            dayOf(i)! <= nextEndKey)
+        .toList();
+
+    String itemLine(TodoAgendaItem i) => '${i.entry.title}'
+        '${i.summary.isEmpty ? '' : '｜${i.summary}'}';
+
+    buffer.writeln('一、未完成 · $label待办未完成：');
+    if (pending.isEmpty) {
+      buffer.writeln('本周期没有待办未完成的条目');
+    } else {
+      for (final i in pending) {
+        buffer.writeln('!!${itemLine(i)}');
+      }
+    }
+    buffer.writeln();
+
+    buffer.writeln('二、进行中：');
+    if (inProgress.isEmpty) {
+      buffer.writeln('本周期没有进行中的条目');
+    } else {
+      for (final i in inProgress) {
+        buffer.writeln(itemLine(i));
+      }
+    }
+    buffer.writeln();
+
+    buffer.writeln('三、已完成 · 本$label完成（${done.length} 条）：');
+    if (done.isEmpty) {
+      buffer.writeln('本周期没有已完成的条目');
+    } else {
+      for (final i in done) {
+        final dateTag = formatDate(
+            DateTime.fromMillisecondsSinceEpoch(i.doneAt!));
+        buffer.writeln('$dateTag ${itemLine(i)}（处理于 ${formatTime(i.doneAt)}）');
+      }
+    }
+    buffer.writeln();
+
+    buffer.writeln('四、下期前瞻 · 待办（只读）：');
+    if (upcoming.isEmpty) {
+      buffer.writeln('下周期没有待办条目');
+    } else {
+      for (final i in upcoming) {
+        buffer.writeln(itemLine(i));
+      }
+    }
+    buffer.writeln();
+
+    buffer.writeln('五、仓储动态：');
+    final dynamics = await dynamicsInRange(start, end);
+    if (dynamics.isEmpty) {
+      buffer.writeln('本周期没有仓储变动');
+    } else {
+      for (final line in dynamics) {
+        buffer.writeln(line);
+      }
+    }
+    buffer.writeln();
+
+    buffer.writeln('六、账目快照（当前）：');
+    for (final snapshot in await readSnapshots()) {
+      buffer.writeln('${snapshot.domain.label}：在库 ${snapshot.stock}｜在借 ${snapshot.lent}'
+          '｜废弃未恢复 ${snapshot.discardedPending}｜总拥有 ${snapshot.totalOwned}'
+          '｜${snapshot.isBalanced ? '账平' : '账不平'}');
+    }
+
+    final knowledgeLines = await _knowledgeSectionLinesInRange(start, end);
+    if (knowledgeLines.isNotEmpty) {
+      buffer.writeln();
+      buffer.writeln('七、本周期学习：');
+      for (final line in knowledgeLines) {
+        buffer.writeln(line);
+      }
+    }
+    return buffer.toString();
+  }
+
+  /// 知识段行（区间版）：[start, end) 内 learned_at 的条目。
+  Future<List<String>> _knowledgeSectionLinesInRange(
+      DateTime start, DateTime end) async {
+    final reader = knowledgeReader;
+    if (reader == null) return const <String>[];
+    final rows = await reader.timeline(
+      dayStartMs: start.millisecondsSinceEpoch,
+      dayEndMs: end.millisecondsSinceEpoch,
+    );
+    return _knowledgeLinesFromRows(rows);
+  }
+
+  /// 知识行拼装（日报单日与周期汇总共用）。
+  List<String> _knowledgeLinesFromRows(List<Map<String, Object?>> rows) {
+    final lines = <String>[];
+    for (final row in rows) {
+      final title = row['title'] as String? ?? '';
+      final source = row['source'] as String?;
+      final core = row['core_summary'] as String? ?? '';
+      final m = row['maturity'] as int?;
+      final template = row['template'] as String?;
+      final fruit = m == 2 ? '🔴' : m == 1 ? '🟡' : '🟤';
+      final prefix = (template ?? '').isEmpty
+          ? ''
+          : '${_templateLabel(template!)}·';
+      final parts = <String>[
+        '- $prefix$title $fruit',
+        if ((source ?? '').isNotEmpty) '（来源：$source）',
+        if (core.isNotEmpty) '——$core',
+      ];
+      lines.add(parts.join(' ').replaceFirst(RegExp(r'^- '), ''));
+    }
+    return lines;
   }
 
   /// 知识段行（[date] 当天 learned_at 的条目；前缀用模板名区分，如
@@ -394,16 +642,41 @@ class DailyReportService {
     return <DomainOverview>[life, work];
   }
 
-  /// 导出 Markdown 字节。
-  Future<Uint8List> buildMarkdown(DateTime date) async {
-    final content = await buildContent(date);
+  /// 导出 Markdown 字节。[period] 默认日报；周/月/年报走周期汇总。
+  Future<Uint8List> buildMarkdown(DateTime date,
+      {ReportPeriod period = ReportPeriod.day}) async {
+    final content = period == ReportPeriod.day
+        ? await buildContent(date)
+        : await buildPeriodContent(period, date);
     return Uint8List.fromList(utf8.encode(content));
+  }
+
+  /// 周期汇总的 docx（周/月/年报）：正文逐行转 DocxLine，`!!` 未完项标红。
+  Future<Uint8List> _buildPeriodDocx(ReportPeriod period, DateTime date) async {
+    final content = await buildPeriodContent(period, date);
+    final lines = <DocxLine>[];
+    for (final raw in content.split('\n')) {
+      if (raw.startsWith('# ')) continue; // 标题走 DocxWriter.title。
+      if (raw.isEmpty) {
+        lines.add(const DocxLine(''));
+      } else if (raw.startsWith('!!')) {
+        lines.add(DocxLine(raw.substring(2), red: true));
+      } else {
+        lines.add(DocxLine(raw));
+      }
+    }
+    return DocxWriter.buildLines(
+      title: periodTitle(period, date),
+      lines: lines,
+    );
   }
 
   /// 导出 docx 字节（**零新增依赖**，自研最小 OOXML 生成）。
   ///
   /// 未完成清单**真标红**（OOXML `<w:color w:val="FF0000"/>`）。
-  Future<Uint8List> buildDocx(DateTime date) async {
+  Future<Uint8List> buildDocx(DateTime date,
+      {ReportPeriod period = ReportPeriod.day}) async {
+    if (period != ReportPeriod.day) return _buildPeriodDocx(period, date);
     final key = formatDate(date);
     final sections = await loadFourSections(date);
 
@@ -513,6 +786,9 @@ class DailyReportService {
     );
   }
 }
+
+/// V4.5.2（+51）：报告周期枚举（日报/周报/月报/年报）。
+enum ReportPeriod { day, week, month, year }
 
 /// V4.1.4：日报导出四区数据（纯导出层的中间结构）。
 class FourSections {

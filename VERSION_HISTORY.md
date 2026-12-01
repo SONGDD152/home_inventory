@@ -1409,3 +1409,13 @@ APK 存名 `home-inventory-v414.apk`，直链带 sharecode；二维码 516×516 
 - aapt2 实测：versionCode=51 versionName=4.5.2；58,953,160 字节（56.2MB）；sha256 `f011eced71af3fdb715a44db0015de65ed74c4b0f05a6d1655e8dbc4d29e0fd0`；签名 c1647f33… 不变，可覆盖安装。
 - 部署：v451 旧页备份 index-v451-backup.html、新 APK home-inventory-v452.apk 入站；线上页面五要素核验全中 + APK 直链下载 sha 逐字一致、字节数一致；二维码 516×516 + zxingcpp 解码校验一致；版本链 →51(V4.5.2)。
 - **真机签=PM，AI 不代签**：+51 待 PM 验收八条（日报导出选日期/中文六段式/周月季年切换、长文本不溢出、衣橱床品筛选折叠+大图、位置两级联动、内衣袜子内搭+六件套按需勾选），续验收 +50/+49/+48/+47/+46/+45/+44。
+
+## V4.5.3（+52）· 品类白名单漏接线修复版（2026-12-01 上午上线，真机打回补丁）
+
+- 需求链：+51 上线后 PM 真机验收报「保存不了」——截图①编辑衣物选「下装内搭」点保存被拒、底部 SnackBar「未知品类：bottom_inner」；截图②编辑表单已选中「下装内搭」。根因：+51 给录入 UI 加了五个新细类 chip（WardrobeCatalog.clothesSubCategories：top_underwear/bottom_underwear/socks/top_inner/bottom_inner），但**数据层 WardrobeDatabase.validCategoryValues 白名单没同步扩**——addItem/updateItem 校验与备份完整性校验共用该白名单，界面能选、保存被拒。典型「UI 有入口、数据层没接线」（记忆教训第四次同类）。真机打回按铁律升号 +52，不做同号热修。
+- 修复：`wardrobe_database.dart` 的 legacyCategories 扩为完整细类列表（五旧 + 五新），validCategoryValues 随之覆盖；因 catalog 已 import database（单向），不能反向 import，故两处字面量由 v75 ⑤ 源码级锁钉同源；addItem/updateItem/backup_integrity 注释同步更新。六库版本全不动（home/work v14 · knowledge v16 · wardrobe v1 · bedding v2 · dining v2），无迁移。
+- 全系统筛查（Explore 代理 very thorough）：所有域 UI 选项与数据层白名单逐个比对——**只有衣橱品类这一处漏接线**，床品/餐饮/知识/提醒等其它域全部已同源，无同类隐患。
+- 测试：新增 v75 六条（真库 addItem/updateItem 五新细类能保存、备份完整性放行、两处白名单同源源码锁、版号锁）；改写 v51/v53/v65/v67/v73 版号锁 +52 保行数一条未删。**全量 901/901 全绿**（458+194+117+132 四组），analyze 0 error / 0 warning（17 条 info 基线噪声）。
+- aapt2 实测：versionCode=52 versionName=4.5.3；58,953,156 字节（56.2MB）；sha256 `a3e6b370505ce8687c66d46cb8bb6fae4a2a868597f7202149a6c96d3bc8486b`；签名 c1647f33… 不变，可覆盖安装。
+- 部署：v452 旧页备份 index-v452-backup.html、v453 APK 入站；v447/v448 APK 归档 apk_archive/（目录 281M，直链五版 v449~v453）；线上页面五要素核验全中 + APK 直链 sha 逐字一致；二维码 516×516 + zxingcpp 解码校验一致。
+- **真机签=PM，AI 不代签**：+52 待 PM 复验「选下装内搭/上装内衣/袜子保存成功」；+51 八条仍待逐条验收，+50/+49/+48/+47/+46/+45/+44 续验。

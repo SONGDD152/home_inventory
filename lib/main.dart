@@ -12,6 +12,7 @@ import 'data/knowledge_database.dart';
 import 'data/library_database.dart';
 import 'data/report_state_store.dart';
 import 'data/wardrobe_database.dart';
+import 'data/storage_extension_database.dart';
 import 'domain/domain_hub.dart';
 import 'domain/domain_instance.dart';
 import 'domain/knowledge_domain_instance.dart';
@@ -39,8 +40,21 @@ import 'ui/home_page.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  final life = InventoryDatabase(domain: InventoryDomain.life);
-  final work = InventoryDatabase(domain: InventoryDomain.work);
+  // V4.5.4（+53）仓储改造：每域一份独立扩展库（状态/位置树/流水），
+  // home/work 主库仍 v14、一个字段不动。扩展库注入主库 → 写口统一记流水、
+  // 域备份自动带三张扩展表；两库同构、分别独立备份恢复。
+  final lifeExtension =
+      StorageExtensionDatabase(domain: InventoryDomain.life);
+  final workExtension =
+      StorageExtensionDatabase(domain: InventoryDomain.work);
+  final life = InventoryDatabase(
+    domain: InventoryDomain.life,
+    extensionStore: lifeExtension,
+  );
+  final work = InventoryDatabase(
+    domain: InventoryDomain.work,
+    extensionStore: workExtension,
+  );
   // V4.3（+37 知识库功能）：知识域从壳形态转正——knowledge.db 首建
   // （schemaVersion=14，六表），种子 9 学科 + 创作表达 4 主题幂等写入。
   // 知识读写走 KnowledgeDatabase 独立接口（不塞 InventoryRepository）。
@@ -87,6 +101,10 @@ Future<void> main() async {
     todoSources: <ReminderSource>[
       LoanDueReminderSource(life, InventoryDomain.life),
       LoanDueReminderSource(work, InventoryDomain.work),
+      // V4.5.4（+53）仓储状态催办：借出 >7 天 / 待修·待处理 >3 天，
+      // 两域各接一份，按域进对应概览（漏接=日报/概览同源断裂）。
+      StorageStatusReminderSource(life, lifeExtension, InventoryDomain.life),
+      StorageStatusReminderSource(work, workExtension, InventoryDomain.work),
       ScheduleReminderSource(life, InventoryDomain.life),
       // V4.1.5 复验补丁：**工作域日程源此前漏接**——催办框两域都对
       // （home_page 组合根两域都接了），导出却只见生活区条目，
@@ -113,6 +131,10 @@ Future<void> main() async {
     beddingStore: bedding,
     diningStore: dining,
     libraryStore: library,
+    storageExtensions: <InventoryDomain, StorageExtensionDatabase>{
+      InventoryDomain.life: lifeExtension,
+      InventoryDomain.work: workExtension,
+    },
   ));
 
   // 补生成不阻塞首帧：失败也不影响 App（日报只是附加功能）。
@@ -139,6 +161,7 @@ class HomeInventoryApp extends StatelessWidget {
     this.beddingStore,
     this.diningStore,
     this.libraryStore,
+    this.storageExtensions,
   });
 
   final InventoryDatabase database;
@@ -164,6 +187,9 @@ class HomeInventoryApp extends StatelessWidget {
   /// V4.5.4（+53）图书馆读写口（null = 知识区不显示图书馆页签）。
   final LibraryDatabase? libraryStore;
 
+  /// V4.5.4（+53）仓储扩展库（每域一份）。
+  final Map<InventoryDomain, StorageExtensionDatabase>? storageExtensions;
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
@@ -180,6 +206,7 @@ class HomeInventoryApp extends StatelessWidget {
         beddingStore: beddingStore,
         diningStore: diningStore,
         libraryStore: libraryStore,
+        storageExtensions: storageExtensions,
       ),
     );
   }

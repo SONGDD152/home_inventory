@@ -451,7 +451,7 @@ void main() {
     testWidgets('没记录过的物品查数量 → 说没有记录，与没听懂分开', (tester) async {
       await pumpApp(tester);
       await submit(tester, '梯子有几个');
-      expect(find.textContaining('暂未记录该物品'), findsOneWidget);
+      expect(find.textContaining('没记过这物件，去物品页建档'), findsOneWidget);
       expect(find.textContaining('没听懂'), findsNothing);
     });
 

@@ -266,10 +266,13 @@ void main() {
     expect(drawer, contains("Key('drawer_data_overview')"));
     expect(drawer, contains("Key('drawer_backup')"));
     expect(drawer, contains('数据备份/恢复'));
-    // 仓储侧栏保留业务工具，不再单独摆两个数据入口。
-    expect(drawer, contains("Key('drawer_voice')"));
-    expect(drawer, contains("Key('drawer_loans')"));
-    expect(drawer, contains("Key('drawer_calibrate')"));
+    // V4.5.4（+53）：仓储业务工具已全部撤出全局抽屉，改为仓储四页签。
+    expect(drawer, isNot(contains("Key('drawer_voice')")));
+    expect(drawer, isNot(contains("Key('drawer_loans')")));
+    expect(drawer, isNot(contains("Key('drawer_calibrate')")));
+    expect(home, contains('StorageHubPage('));
+    expect(File('lib/ui/storage_hub_page.dart').readAsStringSync(),
+        contains("Key('storage_tabs')"));
     expect(
         RegExp(r"Key\('drawer_(backup|data_overview)'\)").allMatches(drawer).length,
         2,

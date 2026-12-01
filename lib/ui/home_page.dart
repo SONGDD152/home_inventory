@@ -38,10 +38,9 @@ import 'data_management_page.dart';
 import 'data_overview_page.dart';
 import 'daily_report_page.dart';
 import 'home_module.dart';
-import 'item_list_page.dart';
+import '../data/storage_extension_database.dart';
+import 'storage_hub_page.dart';
 import 'knowledge_page.dart';
-import 'location_list_page.dart';
-import 'loan_list_page.dart';
 import 'overview_page.dart';
 import 'reminder_edit_dialog.dart';
 
@@ -70,6 +69,7 @@ class HomePage extends StatefulWidget {
     this.beddingStore,
     this.diningStore,
     this.libraryStore,
+    this.storageExtensions,
   });
 
   final InventoryRepository repository;
@@ -97,6 +97,10 @@ class HomePage extends StatefulWidget {
 
   /// V4.5.4（+53）：图书馆读写口（null = 知识区不显示图书馆页签）。
   final LibraryDatabase? libraryStore;
+
+  /// V4.5.4（+53）：每域一份仓储扩展库（状态/位置树/流水）。
+  /// null = 单测降级（仓储仍可用，只是没有扩展页数据）。
+  final Map<InventoryDomain, StorageExtensionDatabase>? storageExtensions;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -173,6 +177,9 @@ class _HomePageState extends State<HomePage> {
   /// 概览签、body 恒为仓储页，不受此初值影响。
   _TopSection _section = _TopSection.overview;
 
+  /// V4.5.4（+53）：仓储四页签当前页（语音「XX在哪」跳查询页=0）。
+  int _storageTabIndex = 0;
+
   /// 是否多域形态（有 [DomainHub]）。
   bool get _multiDomain => widget.hub != null;
 
@@ -205,7 +212,7 @@ class _HomePageState extends State<HomePage> {
   static const String _notUnderstood =
       '没听懂，试试"XX放阳台"或"XX在哪"';
 
-  static String _notFound(String item) => '暂未记录该物品：$item。';
+  static String _notFound(String item) => '没记过这物件，去物品页建档：$item。';
   static String _recorded(String item, String location) =>
       '已记下：$item → $location';
   static String _alreadyRecorded(String item, String location) =>
@@ -243,6 +250,19 @@ class _HomePageState extends State<HomePage> {
     final envelope = parsePhraseEnvelope(rawText);
     final parsed = envelope.payload;
     final targetDomain = envelope.targetDomain;
+
+    // V4.5.4（+53）：「XX在哪 / 有几个」语音落查询页（四页签第 1 位），
+    // 不再只把结果写在旧首页底部。跨域问句同时切到目标域仓储。
+    if (parsed is ParseQuery || parsed is ParseQuantityQuery) {
+      setState(() {
+        _storageTabIndex = 0;
+        _selectedModuleId = 'storage';
+      });
+      if (_multiDomain &&
+          (targetDomain != null || _section == _TopSection.overview)) {
+        await _switchSection(_TopSection.ofDomain(targetDomain ?? _domain));
+      }
+    }
 
     if (parsed is ParseUnrecognized) {
       // V3.7：未识别不再静默失败——若解析器有意图猜测，弹确认框展示
@@ -2224,63 +2244,9 @@ class _HomePageState extends State<HomePage> {
             // 的仓储侧栏仍须照旧渲染，不能被概览态吃掉。
             if ((!_multiDomain || _section != _TopSection.overview) &&
                 _hasModules) ...<Widget>[
-              if (_currentModule.kind == ModuleKind.storage) ...<Widget>[
-              ListTile(
-                key: const Key('drawer_voice'),
-                leading: const Icon(Icons.mic_none),
-                title: const Text('语音记账'),
-                subtitle: const Text('说一句记下 / 查（当前页）'),
-                onTap: () => Navigator.of(context).pop(),
-              ),
-              ListTile(
-                key: const Key('drawer_locations'),
-                leading: const Icon(Icons.place_outlined),
-                title: const Text('位置管理'),
-                subtitle: const Text('位置列表、备注、增删改'),
-                onTap: () {
-                  Navigator.of(context).pop();
-                  _push(LocationListPage(repository: _execRepo));
-                },
-              ),
-              ListTile(
-                key: const Key('drawer_items'),
-                leading: const Icon(Icons.list_alt),
-                title: const Text('物品明细'),
-                subtitle: const Text('全部物品与存放位置，可搜索'),
-                onTap: () {
-                  Navigator.of(context).pop();
-                  _push(ItemListPage(repository: _execRepo, domain: _domain));
-                },
-              ),
-              // V4.4.1（+40 P0-3）：原「数据备份与恢复」「数据概况」
-              // 两个入口已上移到概览抽屉（统一承载），仓储侧栏只留
-              // 位置管理/物品明细/借出管理/校准数量等仓储工具项。
-              // V3.7：借出管理（元宝决策③A，排最后；不动五模块底栏）。
-              ListTile(
-                key: const Key('drawer_loans'),
-                leading: const Icon(Icons.swap_horiz),
-                title: const Text('借出管理'),
-                subtitle: const Text('借出/归还/逾期提醒'),
-                onTap: () {
-                  Navigator.of(context).pop();
-                  _push(LoanListPage(repository: _execRepo));
-                },
-              ),
-              // V3.10（PM 补充要求2）：「校准数量」工具入口。
-              // 老库的物品数量恒为 1（V3.7 引入后录入数量一直被丢弃），
-              // 与真实家底对不上；真实家底只在用户脑子里，所以让用户
-              // 照着实物清点「家里一共几个」，工具减掉在借数写回在库数。
-              ListTile(
-                key: const Key('drawer_calibrate'),
-                leading: const Icon(Icons.tune),
-                title: const Text('校准数量'),
-                subtitle: const Text('数一数家里有几个，把数量改准'),
-                onTap: () {
-                  Navigator.of(context).pop();
-                  _openCalibration();
-                },
-              ),
-              ],
+              // V4.5.4（+53）PM 拍板：仓储业务项（语音/位置/物品/借出/
+              // 校准）全部撤出全局 ☰ 抽屉，改由仓储四页签承载。
+              // 概览级入口（概况/备份）与衣寝、餐饮子签照旧保留。
               // V3.5 补丁（PM 2026-11-22）：占位项收敛——选中哪个
               // 非仓储模块，只渲染该模块自己的一条「建设中」占位项，
               // 与决策点①A「各渲染一个」口径一致。
@@ -3198,14 +3164,37 @@ class _HomePageState extends State<HomePage> {
   Future<void> _purgeReminder(InventoryDomain domain, int reminderId) =>
       _reminderRepo(domain).purgeReminder(reminderId);
 
-  /// 仓储主体（V3.13 原样）。
+  /// V4.5.4（+53）仓储改造：四页签容器。
+  ///
+  /// 查询页首屏沿用原「说一句」语音区（旧入口/旧测试一条不丢），
+  /// 下面挂缩略图+位置+状态的结果卡；物品/位置/明细为新增三页。
   Widget _storageBody() {
-    return SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            const Text('说一句，记下或查找',
+    return StorageHubPage(
+      key: const Key('storage_hub'),
+      repository: _repo,
+      extensionStore: widget.storageExtensions?[_domain],
+      domain: _domain,
+      initialTab: _storageTabIndex,
+      queryTab: _legacyStorageQueryBody(),
+      queryResult: _result,
+      queryLoans: _queryLoans,
+      queryQty: _queryQty,
+      onTabChanged: (index) => _storageTabIndex = index,
+      onCalibrate: _openCalibration,
+    );
+  }
+
+  /// 原「说一句」查询区（V3.13 原样），嵌在查询页顶部。
+  Widget _legacyStorageQueryBody() {
+    return Column(
+      children: <Widget>[
+        Expanded(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                const Text('说一句，记下或查找',
                 style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
             const SizedBox(height: 8),
             const Text('记「梯子放阳台」｜查「梯子在哪」',
@@ -3240,14 +3229,6 @@ class _HomePageState extends State<HomePage> {
                 key: Key('sample_hint'),
                 style: TextStyle(fontSize: 13, color: Colors.grey)),
             const SizedBox(height: 12),
-            FilledButton(
-              key: const Key('submit_button'),
-              onPressed: (_busy || _phraseController.text.trim().isEmpty)
-                  ? null
-                  : _submitPhrase,
-              child: const Text('确定'),
-            ),
-            const SizedBox(height: 12),
             // V3.4：首页撤「管理位置」整块（标题/输入框/添加按钮/分隔线），
             // 查询与记录统一走顶部「说一句」，手动添加走抽屉 → 位置管理。
             // 首页收口三层：语音主入口 + 「已记下/已更新」提示展示 + 底部引导文字。
@@ -3281,7 +3262,22 @@ class _HomePageState extends State<HomePage> {
             ),
           ],
         ),
-      );
+      ),
+        ),
+        // V4.5.4（+53）：确定按钮固定在查询页底部，不随页签高度/提示行数
+        // 被顶出首屏（旧版首屏按钮在长列表下要点两次的教训）。
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+          child: FilledButton(
+            key: const Key('submit_button'),
+            onPressed: (_busy || _phraseController.text.trim().isEmpty)
+                ? null
+                : _submitPhrase,
+            child: const Text('确定'),
+          ),
+        ),
+      ],
+    );
   }
 }
 

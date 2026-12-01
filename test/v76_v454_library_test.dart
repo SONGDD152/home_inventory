@@ -6,7 +6,6 @@
 // ② 刷新只更新条目快照（正文/批注/回顾 JSON 覆盖，源删标 missing）；
 // ③ 三区默认折叠 + 时间戳精确到分钟（源码级锁）；
 // ④ 独立库/分区键/封面随包/备份校验/版号接线。
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';

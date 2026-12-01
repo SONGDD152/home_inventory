@@ -149,7 +149,12 @@ class TodoSourceType {
   /// 系统类——借出到期（`loans` 表派生）。
   static const String loanDue = 'loan_due';
 
-  static const List<String> all = <String>[scheduleReminder, loanDue];
+  /// V4.5.4（+53）仓储状态催办（借出 >7 天 / 待修·待处理 >3 天）。
+  static const String storageStatus = 'storage_status';
+
+  static const List<String> all = <String>[
+    scheduleReminder, loanDue, storageStatus,
+  ];
 
   static bool isValid(String value) => all.contains(value);
 }

@@ -3,6 +3,8 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
 import 'domain.dart';
+import '../domain/storage_catalog.dart';
+import 'storage_extension_database.dart';
 import '../domain/domain_instance.dart';
 import '../domain/reminder_editor.dart';
 import '../domain/repeat_rule.dart';
@@ -40,6 +42,33 @@ class InventoryDatabase implements InventoryRepository, ReminderRepository,
   /// v13/v14 迁移用幂等加列（`_addColumnIfMissing`），同样不碰任何旧列。
   static const int currentSchemaVersion = 14;
 
+  /// V4.5.4（+53）：同域的仓储扩展库（可选注入）。
+  /// null = 不记流水/不带扩展表（单测与降级路径照旧）；
+  /// 生产由组合根注入，写口统一在这里落流水，UI 不各自记一笔。
+  final StorageExtensionDatabase? extensionStore;
+
+  Future<void> _recordStorage({
+    required String action,
+    int? itemId,
+    String? itemName,
+    String? rawText,
+    String? beforeValue,
+    String? afterValue,
+    String? note,
+  }) async {
+    final store = extensionStore;
+    if (store == null) return;
+    await store.appendLedger(
+      action: action,
+      itemId: itemId,
+      itemName: itemName,
+      rawText: rawText,
+      beforeValue: beforeValue,
+      afterValue: afterValue,
+      note: note,
+    );
+  }
+
   /// 生产构造：不暴露任何测试钩子，生产入口 main.dart 用此构造。
   ///
   /// V4.0：[domain] 决定这个实例管哪本账——生活域用 `home_inventory.db`
@@ -49,6 +78,7 @@ class InventoryDatabase implements InventoryRepository, ReminderRepository,
     String? databasePath,
     this.version = currentSchemaVersion,
     this.domain = InventoryDomain.life,
+    this.extensionStore,
   })  : _injectedFactory = databaseFactory,
         _injectedPath = databasePath,
         _migrationFailureHook = null,
@@ -67,6 +97,7 @@ class InventoryDatabase implements InventoryRepository, ReminderRepository,
     String? databasePath,
     this.version = currentSchemaVersion,
     this.domain = InventoryDomain.life,
+    this.extensionStore,
     void Function()? migrationFailureHook,
     void Function()? migrationV5FailureHook,
     void Function()? migrationV6FailureHook,
@@ -1045,6 +1076,12 @@ class InventoryDatabase implements InventoryRepository, ReminderRepository,
         whereArgs: <Object?>[id],
       );
     });
+    await _recordStorage(
+      action: StorageAction.noteEdited,
+      itemId: id,
+      itemName: valid,
+      note: '物品改名',
+    );
   }
 
   /// V3.6：删除物品（软删进回收站，决策点③A）。
@@ -1065,9 +1102,24 @@ class InventoryDatabase implements InventoryRepository, ReminderRepository,
     _guardWrite();
     final db = await open();
     final now = DateTime.now().millisecondsSinceEpoch;
+    final nameRows = await db.query(
+      tableItems,
+      columns: <String>[columnName],
+      where: '$columnId = ? AND $columnIsDeleted = 0',
+      whereArgs: <Object?>[id],
+      limit: 1,
+    );
     await db.transaction<void>((txn) async {
       await _softDeleteWholeItem(txn, id, now);
     });
+    if (nameRows.isNotEmpty) {
+      await _recordStorage(
+        action: StorageAction.processed,
+        itemId: id,
+        itemName: nameRows.first[columnName] as String,
+        note: '整件处理掉，进回收站',
+      );
+    }
   }
 
   /// V3.12：软删整件物品（物品行 + 全部活跃位置关联）。
@@ -1159,9 +1211,10 @@ class InventoryDatabase implements InventoryRepository, ReminderRepository,
     final valid = normalizeName(itemName);
     final db = await open();
     final now = DateTime.now().millisecondsSinceEpoch;
-    return db.transaction<DiscardOutcome>((txn) async {
+    String? locName;
+    final result = await db.transaction<DiscardOutcome>((txn) async {
       final itemId = await _requireItemId(txn, valid);
-      final locName = await _locationName(txn, locationId);
+      locName = await _locationName(txn, locationId);
       if (locName == null) {
         throw ArgumentError.value(locationId, 'locationId', '位置不存在或已删除');
       }
@@ -1183,7 +1236,7 @@ class InventoryDatabase implements InventoryRepository, ReminderRepository,
           itemName: valid,
           quantity: quantity,
           wholeItem: true,
-          locationName: locName,
+          locationName: locName!,
         );
       }
       await _writeLocationQty(txn, itemId, locationId, locQty - quantity, now);
@@ -1203,10 +1256,17 @@ class InventoryDatabase implements InventoryRepository, ReminderRepository,
         itemName: valid,
         quantity: quantity,
         wholeItem: false,
-        locationName: locName,
+        locationName: locName!,
         remainingInStock: remaining,
       );
     });
+    await _recordStorage(
+      action: StorageAction.processed,
+      itemName: valid,
+      beforeValue: locName,
+      note: '处理掉 $quantity 个（${sourceType.code}）',
+    );
+    return result;
   }
 
   /// V3.12：恢复一条废弃流水（PM 口径：**恢复时问位置**，不依赖废弃时
@@ -1844,7 +1904,7 @@ class InventoryDatabase implements InventoryRepository, ReminderRepository,
     }
 
     final now = DateTime.now().millisecondsSinceEpoch;
-    return db.transaction<UpsertResult>((txn) async {
+    final result = await db.transaction<UpsertResult>((txn) async {
       final itemId = await _findOrCreateItem(txn, valid, now);
       final linkRows = await txn.query(
         tableItemLocations,
@@ -1891,6 +1951,14 @@ class InventoryDatabase implements InventoryRepository, ReminderRepository,
         created: !existed,
       );
     });
+    await _recordStorage(
+      action: result.created ? StorageAction.created : StorageAction.moved,
+      itemId: result.itemId,
+      itemName: valid,
+      rawText: rawText,
+      afterValue: '记到位置 $locationId',
+    );
+    return result;
   }
 
   /// V3.10：读某件物品的当前在库数。
@@ -1934,7 +2002,7 @@ class InventoryDatabase implements InventoryRepository, ReminderRepository,
     final db = await open();
     await _activeLocationRow(db, toLocationId);
     final now = DateTime.now().millisecondsSinceEpoch;
-    return db.transaction<MoveResult>((txn) async {
+    final result = await db.transaction<MoveResult>((txn) async {
       // 无数量的「放/搁/塞…」既是首次录入也是整体挪：物品不存在时要建，
       // 否则「梯子放阳台」这句最基础的录入在生产上会被 _requireItemId 拒绝。
       // 部分挪才要求物品已存在（见 moveItemPartial）。
@@ -1979,6 +2047,19 @@ class InventoryDatabase implements InventoryRepository, ReminderRepository,
         quantityChanged: total != before,
       );
     });
+    await _recordStorage(
+      // MoveResult.created 指「目标位置新建关联」，不等于「物品首次建档」；
+      // 有没有旧位置才是新增/改位置的分界。
+      action: result.previousLocations.isEmpty
+          ? StorageAction.created
+          : StorageAction.moved,
+      itemId: result.itemId,
+      itemName: valid,
+      rawText: rawText,
+      beforeValue: result.previousLocations.join('、'),
+      afterValue: await _locationName(db, toLocationId),
+    );
+    return result;
   }
 
   @override
@@ -1998,7 +2079,7 @@ class InventoryDatabase implements InventoryRepository, ReminderRepository,
     await _activeLocationRow(db, fromLocationId);
     await _activeLocationRow(db, toLocationId);
     final now = DateTime.now().millisecondsSinceEpoch;
-    return db.transaction<MoveResult>((txn) async {
+    final result = await db.transaction<MoveResult>((txn) async {
       final itemId = await _requireItemId(txn, valid);
       final fromQty = await _readLocationQty(txn, itemId, fromLocationId);
       // 元宝批复第 4 条：源位不足必须提示，不许静默挪走能挪的部分。
@@ -2028,6 +2109,16 @@ class InventoryDatabase implements InventoryRepository, ReminderRepository,
         quantityChanged: total != before,
       );
     });
+    await _recordStorage(
+      action: StorageAction.moved,
+      itemId: result.itemId,
+      itemName: valid,
+      rawText: rawText,
+      beforeValue: result.previousLocations.join('、'),
+      afterValue: await _locationName(db, toLocationId),
+      note: '挪 $quantity 个',
+    );
+    return result;
   }
 
   /// 取一条活跃位置行，不存在抛 ArgumentError。
@@ -2584,6 +2675,23 @@ class InventoryDatabase implements InventoryRepository, ReminderRepository,
       // 日报签与日程签会回到"什么都没处理过"的状态。
       tableTodoStates:
           await db.query(tableTodoStates, orderBy: '$columnId ASC'),
+      // V4.5.4（+53）：扩展库随所属域备份（状态/位置树/流水），
+      // 老备份无这三把钥匙 → 恢复按空处理，兼容零风险。
+      ...?await _exportExtensionRows(),
+    };
+  }
+
+  Future<Map<String, Object?>?> _exportExtensionRows() async {
+    final store = extensionStore;
+    if (store == null) return null;
+    final ext = await store.exportBackup();
+    return <String, Object?>{
+      StorageExtensionDatabase.tableMeta:
+          ext[StorageExtensionDatabase.tableMeta],
+      StorageExtensionDatabase.tableNodes:
+          ext[StorageExtensionDatabase.tableNodes],
+      StorageExtensionDatabase.tableLedger:
+          ext[StorageExtensionDatabase.tableLedger],
     };
   }
 
@@ -2739,6 +2847,22 @@ class InventoryDatabase implements InventoryRepository, ReminderRepository,
         await _syncItemTotal(txn, itemId, now: now);
       }
     });
+    final extension = extensionStore;
+    if (extension != null) {
+      // 老备份没有扩展表 → 按空表恢复，杜绝旧状态/旧流水残留。
+      await extension.restoreBackup(<String, Object?>{
+        'app': 'home_inventory',
+        'kind': 'storage_extension',
+        'domain': domain.id,
+        'schemaVersion': StorageExtensionDatabase.version,
+        StorageExtensionDatabase.tableMeta:
+            data[StorageExtensionDatabase.tableMeta] ?? const <Object?>[],
+        StorageExtensionDatabase.tableNodes:
+            data[StorageExtensionDatabase.tableNodes] ?? const <Object?>[],
+        StorageExtensionDatabase.tableLedger:
+            data[StorageExtensionDatabase.tableLedger] ?? const <Object?>[],
+      });
+    }
   }
 
   /// 把物品总数按「平均分配 + 余数给主位置」分配到各活跃位置（允许 0）。
@@ -2841,7 +2965,7 @@ class InventoryDatabase implements InventoryRepository, ReminderRepository,
     final now = nowUtc.millisecondsSinceEpoch;
     final due = nowUtc.add(Duration(days: loanDays)).millisecondsSinceEpoch;
 
-    return db.transaction<Loan>((txn) async {
+    final loanResult = await db.transaction<Loan>((txn) async {
       // V3.10（PM 拍板④）：**没记录过的东西不能直接借出**——引导用户先录入，
       // 不凭空造账。原来这里直接 _findOrCreateItem 会自动建出库存 0 的物品，
       // 让「家里没有的东西也能借走」，账面直接穿空。
@@ -2955,6 +3079,14 @@ class InventoryDatabase implements InventoryRepository, ReminderRepository,
         fromLocationId: sourceId,
       );
     });
+    await _recordStorage(
+      action: StorageAction.lent,
+      itemId: loanResult.itemId,
+      itemName: storeItem,
+      afterValue: validBorrower,
+      note: '$quantity 个 · $loanDays 天',
+    );
+    return loanResult;
   }
 
   /// 归还：[quantity] 为空 = 全部归还；给定值 = 部分归还（累加 returnedQty，
@@ -3056,6 +3188,22 @@ class InventoryDatabase implements InventoryRepository, ReminderRepository,
         await _syncItemTotal(txn, itemId, now: now);
       }
     });
+    final loanRows = await db.query(
+      tableLoans,
+      where: '$columnId = ?',
+      whereArgs: <Object?>[loanId],
+      limit: 1,
+    );
+    if (loanRows.isNotEmpty) {
+      final loan = Loan.fromMap(loanRows.first);
+      await _recordStorage(
+        action: StorageAction.returned,
+        itemId: loan.itemId,
+        itemName: loan.itemName,
+        beforeValue: loan.borrowerName,
+        note: '归还 $quantity 个',
+      );
+    }
   }
 
   /// 单笔改借期（天数从借出时刻起算，UTC）。

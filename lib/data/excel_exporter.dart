@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'domain.dart';
 import 'item.dart';
+import '../domain/storage_catalog.dart';
 
 /// V3.6：物品明细 Excel 导出器（决策点⑤A 列头口径）。
 ///
@@ -36,6 +37,8 @@ class ExcelExporter {
   static const String sheetLoans = '借出明细';
   /// V3.12：废弃流水 Sheet（只废了几个的那些）。
   static const String sheetDiscards = '废弃流水';
+  /// V4.5.4（+53）：仓储流水（只增不改），第五张表。
+  static const String sheetLedger = '记账明细';
 
   /// 生成工作簿字节。已删物品为空时不创建回收站 Sheet。
   /// [loans] V3.7：借出记录，非空时创建第三张「借出明细」Sheet。
@@ -47,6 +50,7 @@ class ExcelExporter {
     List<Loan> loans = const <Loan>[],
     Map<int, String> locationByItem = const <int, String>{},
     List<ItemDiscard> discards = const <ItemDiscard>[],
+    List<Map<String, Object?>> ledgerRows = const <Map<String, Object?>>[],
   }) {
     final excel = Excel.createExcel();
 
@@ -69,6 +73,9 @@ class ExcelExporter {
     if (discards.isNotEmpty) {
       _writeDiscardSheet(excel[sheetDiscards], discards);
     }
+
+    // V4.5.4（+53）：第五张「记账明细」恒在（空也留表头，像账本）。
+    _writeLedgerSheet(excel[sheetLedger], ledgerRows);
     return Uint8List.fromList(excel.encode()!);
   }
 
@@ -81,9 +88,13 @@ class ExcelExporter {
     List<Loan> loans = const <Loan>[],
     Map<int, String> locationByItem = const <int, String>{},
     List<ItemDiscard> discards = const <ItemDiscard>[],
+    List<Map<String, Object?>> ledgerRows = const <Map<String, Object?>>[],
   }) async {
     final bytes = buildWorkbook(activeRows, deletedRows,
-        loans: loans, locationByItem: locationByItem, discards: discards);
+        loans: loans,
+        locationByItem: locationByItem,
+        discards: discards,
+        ledgerRows: ledgerRows);
     final writer = fileWriter ?? defaultWrite;
     return writer(bytes);
   }
@@ -114,6 +125,36 @@ class ExcelExporter {
   }
 
   // ---------- 内部：装 Sheet ----------
+
+  /// V4.5.4（+53）：记账明细表——时间精确到分钟 / 动作 / 物品 / 原文 /
+  /// 变更前→后 / 备注。只增不改，删除物品后流水仍随备份带走。
+  void _writeLedgerSheet(Sheet sheet, List<Map<String, Object?>> rows) {
+    final headers = <String>[
+      '时间', '动作类型', '物品', '原文', '变更前→后', '备注',
+    ];
+    sheet.appendRow(<CellValue?>[for (final h in headers) TextCellValue(h)]);
+    for (var c = 0; c < headers.length; c++) {
+      final cell = sheet.cell(CellIndex.indexByColumnRow(
+          columnIndex: c, rowIndex: 0));
+      cell.cellStyle = CellStyle(bold: true, fontFamily: 'Calibri');
+    }
+    _fitColumnWidths(sheet, headers.length);
+    for (final row in rows) {
+      final before = row['before_value'] as String? ?? '';
+      final after = row['after_value'] as String? ?? '';
+      sheet.appendRow(<CellValue?>[
+        for (final v in <Object?>[
+          storageMinuteStamp((row['at_ms'] as num?)?.toInt() ?? 0),
+          row['action'] ?? '',
+          row['item_name'] ?? '',
+          row['raw_text'] ?? '',
+          before.isEmpty ? after : '$before → $after',
+          row['note'] ?? '',
+        ])
+          TextCellValue(v.toString()),
+      ]);
+    }
+  }
 
   void _writeSheet(
     Sheet sheet,

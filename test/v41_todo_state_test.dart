@@ -365,12 +365,15 @@ void main() {
 
   // ============ 七、source_type 枚举锁定 ============
 
-  test('V4.1 source_type 枚举锁定为两个值', () {
+  test('V4.1 source_type 枚举锁定（+53 扩为三个）', () {
     expect(TodoSourceType.scheduleReminder, 'schedule_reminder');
     expect(TodoSourceType.loanDue, 'loan_due');
-    expect(TodoSourceType.all.length, 2);
+    // V4.5.4（+53）：仓储状态催办新源，旧两值不动只扩枚举。
+    expect(TodoSourceType.storageStatus, 'storage_status');
+    expect(TodoSourceType.all.length, 3);
     expect(TodoSourceType.isValid('schedule_reminder'), isTrue);
     expect(TodoSourceType.isValid('loan_due'), isTrue);
+    expect(TodoSourceType.isValid('storage_status'), isTrue);
     expect(TodoSourceType.isValid('whatever'), isFalse);
   });
 

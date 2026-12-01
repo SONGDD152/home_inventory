@@ -3,6 +3,8 @@ import '../data/inventory_repository.dart';
 import '../data/reminder.dart';
 import '../data/reminder_repository.dart';
 import '../data/todo_state.dart';
+import '../data/storage_extension_database.dart';
+import '../domain/storage_catalog.dart';
 import 'reminder_source.dart';
 
 /// 自然日折算：把毫秒时间戳折算到当天 00:00。
@@ -91,6 +93,64 @@ class LoanDueReminderSource implements ReminderSource {
         // 与提前量（进区用）在这里**解耦**：优先级仍为「高」，
         // 提前量由这条源自己指定 2 天。
         leadDaysOverride: 2,
+      ));
+    }
+    return entries;
+  }
+}
+
+/// V4.5.4（+53）仓储状态催办源。
+///
+/// 阈值按 PM 口径：借出 >7 天、待修/待处理 >3 天；在库/已处理不催。
+/// 状态起点取扩展库 status 覆盖值（用户手标），未覆盖时按主库借出记录
+/// 推导（老数据映射）；催办只进**本域**概览，不跨域。
+class StorageStatusReminderSource implements ReminderSource {
+  const StorageStatusReminderSource(
+    this.repository,
+    this.extensionStore,
+    this.domain,
+  );
+
+  final InventoryRepository repository;
+  final StorageExtensionDatabase extensionStore;
+  final InventoryDomain domain;
+
+  @override
+  String get id => 'storage_status_${domain.id}';
+
+  @override
+  String get displayName => '${domain.label}·仓储状态催办';
+
+  @override
+  Future<List<OverviewEntry>> loadEntries() async {
+    final metas = await extensionStore.allMeta();
+    final items = await repository.getAllItemsWithLocations();
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final entries = <OverviewEntry>[];
+    for (final meta in metas) {
+      final status = meta['status'] as String?;
+      if (status == null) continue;
+      final thresholdDays = StorageStatus.reminderDays(status);
+      if (thresholdDays == null) continue;
+      final itemId = (meta['item_id'] as num?)?.toInt();
+      if (itemId == null) continue;
+      final updated = (meta['updated_at'] as num?)?.toInt() ?? now;
+      final elapsedDays = ((now - updated) / const Duration(days: 1).inMilliseconds).floor();
+      if (elapsedDays <= thresholdDays) continue;
+      final item = items.where((r) => r.item.id == itemId).firstOrNull;
+      if (item == null) continue;
+      entries.add(OverviewEntry(
+        id: 'storage_status_${domain.id}_$itemId',
+        title: '${item.item.name}（${StorageStatus.label(status)}）',
+        subtitle: '已 $elapsedDays 天 · 超过 $thresholdDays 天阈值',
+        dueAt: updated,
+        domain: domain,
+        sourceType: TodoSourceType.storageStatus,
+        sourceId: itemId,
+        startedAt: updated,
+        expectedDays: thresholdDays,
+        dayDelta: thresholdDays - elapsedDays,
+        priority: ReminderPriority.normal,
       ));
     }
     return entries;

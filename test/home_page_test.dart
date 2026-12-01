@@ -973,7 +973,7 @@ void main() {
 
   // V3 交互说明文案（测试按模板生成期望值，不写死样例值）。
   const notUnderstood = '没听懂，试试"XX放阳台"或"XX在哪"';
-  String notFound(String item) => '暂未记录该物品：$item。';
+  String notFound(String item) => '没记过这物件，去物品页建档：$item。';
   String recorded(String item, String location) => '已记下：$item → $location';
   String alreadyRecorded(String item, String location) =>
       '「$item」已经在「$location」了。';
@@ -1029,18 +1029,15 @@ void main() {
     expect(find.byKey(const Key('open_item_list')), findsNothing);
     expect(find.byKey(const Key('open_drawer')), findsOneWidget);
 
-    // 明细页仍经抽屉可达（链路回归）。
-    await tester.tap(find.byKey(const Key('open_drawer')));
+    // V4.5.4（+53）：仓储业务项已撤出抽屉，明细改由仓储四页签承载。
+    expect(find.byKey(const Key('drawer_items')), findsNothing);
+    await tester.tap(find.byKey(const Key('storage_tab_items')));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('drawer_items')));
-    await tester.pumpAndSettle();
-    expect(find.text('物品明细'), findsOneWidget);
-    expect(find.byKey(const Key('detail_search')), findsOneWidget);
-    expect(find.textContaining('还没有记录'), findsOneWidget,
-        reason: '空库空态');
+    expect(find.byKey(const Key('storage_tabs')), findsOneWidget);
+    expect(find.byKey(const Key('storage_items_list')), findsOneWidget);
 
-    // 返回首页仍正常。
-    await tester.pageBack();
+    // 返回查询页仍正常。
+    await tester.tap(find.byKey(const Key('storage_tab_query')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('phrase_field')), findsOneWidget);
   });
@@ -1048,18 +1045,17 @@ void main() {
   /// V3.4：首页手动添加入口已撤下，手动添加统一走
   /// 抽屉 → 位置管理页 → FAB → 对话框；完成后返回首页。
   Future<void> addLocationViaDrawer(WidgetTester tester, String name) async {
-    await tester.tap(find.byKey(const Key('open_drawer')));
+    // V4.5.4（+53）：新建位置只在仓储「位置」页签，表单不再有突兀入口。
+    await tester.tap(find.byKey(const Key('storage_tab_locations')));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('drawer_locations')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('add_location_fab')));
+    await tester.tap(find.byKey(const Key('storage_location_add_root')));
     await tester.pumpAndSettle();
     await tester.enterText(
-        find.byKey(const Key('location_name_field')), name);
-    await tester.tap(find.text('添加'));
+        find.byKey(const Key('storage_location_name')), name);
+    await tester.tap(find.byKey(const Key('storage_location_save')));
     await tester.pumpAndSettle();
-    // 返回首页（位置页为 push 进入的独立路由）。
-    await tester.pageBack();
+    // 回到查询页继续语测试。
+    await tester.tap(find.byKey(const Key('storage_tab_query')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('phrase_field')), findsOneWidget);
   }
@@ -1188,17 +1184,15 @@ void main() {
 
   testWidgets('N2b 添加位置名为空走专属文案，非没听懂（V3.4 场景迁移至位置管理页）', (tester) async {
     await pumpApp(tester);
-    await tester.tap(find.byKey(const Key('open_drawer')));
+    await tester.tap(find.byKey(const Key('storage_tab_locations')));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('drawer_locations')));
+    await tester.tap(find.byKey(const Key('storage_location_add_root')));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('add_location_fab')));
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byKey(const Key('location_name_field')), '   ');
-    await tester.tap(find.text('添加'));
+    await tester.enterText(find.byKey(const Key('storage_location_name')), '   ');
+    await tester.tap(find.byKey(const Key('storage_location_save')));
     await tester.pumpAndSettle();
 
-    // 空名 →「位置名称不能为空」SnackBars，且不得显示「没听懂」、零写入。
+    // 空名 →「位置名称不能为空」SnackBar，且不得显示「没听懂」、零写入。
     expect(find.text('位置名称不能为空。'), findsOneWidget);
     expect(find.text(notUnderstood), findsNothing);
     expect(repo.locationCount, 0);
@@ -1333,9 +1327,11 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byKey(const Key('home_drawer')), findsOneWidget);
-    expect(find.text('语音记账'), findsOneWidget);
-    expect(find.text('位置管理'), findsOneWidget);
-    expect(find.text('物品明细'), findsOneWidget);
+    // V4.5.4（+53）：仓储业务项撤出全局抽屉，改由四页签承载。
+    expect(find.text('语音记账'), findsNothing);
+    expect(find.text('位置管理'), findsNothing);
+    expect(find.text('物品明细'), findsNothing);
+    expect(find.byKey(const Key('storage_tabs')), findsOneWidget);
     // V4.4.1（+40 P0-2/P0-3）：抽屉统一「数据备份/恢复」入口（原
     // 「数据备份与恢复」「数据概况」两项合并），单域形态保留兜底。
     expect(find.text('数据备份/恢复'), findsOneWidget);
@@ -1343,28 +1339,24 @@ void main() {
 
   testWidgets('抽屉：点「物品明细」进入明细页（底部操作区可见）', (tester) async {
     await pumpApp(tester);
-    await tester.tap(find.byKey(const Key('open_drawer')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('drawer_items')));
+    // V4.5.4（+53）：明细由仓储「物品」页签承载，备份不入仓储。
+    await tester.tap(find.byKey(const Key('storage_tab_items')));
     await tester.pumpAndSettle();
 
-    expect(find.text('物品明细'), findsOneWidget);
-    expect(find.byKey(const Key('detail_search')), findsOneWidget);
-    // 底部操作区两个按钮都在明细页内。
-    expect(find.byKey(const Key('export_backup')), findsOneWidget);
-    expect(find.byKey(const Key('restore_backup')), findsOneWidget);
+    expect(find.byKey(const Key('storage_items_list')), findsOneWidget);
+    expect(find.byKey(const Key('storage_open_trash')), findsOneWidget);
+    expect(find.byKey(const Key('export_backup')), findsNothing);
+    expect(find.byKey(const Key('restore_backup')), findsNothing);
   });
 
   testWidgets('抽屉：点「位置管理」进入位置页', (tester) async {
     await pumpApp(tester);
-    await tester.tap(find.byKey(const Key('open_drawer')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('drawer_locations')));
+    await tester.tap(find.byKey(const Key('storage_tab_locations')));
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const Key('add_location_fab')), findsOneWidget);
-    expect(find.textContaining('还没有位置'), findsOneWidget,
-        reason: '空库显示空态引导');
+    expect(find.byKey(const Key('storage_location_add_root')), findsOneWidget);
+    expect(find.byKey(const Key('storage_locations_list')), findsOneWidget,
+        reason: '两级位置树页');
   });
 
   testWidgets('抽屉：点「数据备份/恢复」进统一备份页（+40）', (tester) async {
@@ -1416,8 +1408,9 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byKey(const Key('home_drawer')), findsOneWidget);
-    expect(find.text('语音记账'), findsOneWidget);
-    expect(find.text('物品明细'), findsOneWidget);
+    expect(find.text('语音记账'), findsNothing);
+    expect(find.text('物品明细'), findsNothing);
+    expect(find.byKey(const Key('storage_tabs')), findsOneWidget);
   });
 
   // ---- V3.4 首页交互收敛 + 三道杠可见性 ----
@@ -1526,9 +1519,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('仓储模块'), findsOneWidget, reason: '副标题随模块显示');
-    expect(find.byKey(const Key('drawer_voice')), findsOneWidget);
-    expect(find.byKey(const Key('drawer_locations')), findsOneWidget);
-    expect(find.byKey(const Key('drawer_items')), findsOneWidget);
+    expect(find.byKey(const Key('drawer_voice')), findsNothing);
+    expect(find.byKey(const Key('drawer_locations')), findsNothing);
+    expect(find.byKey(const Key('drawer_items')), findsNothing);
+    expect(find.byKey(const Key('storage_tabs')), findsOneWidget);
     expect(find.byKey(const Key('drawer_backup')), findsOneWidget);
     expect(find.byKey(const Key('drawer_building_schedule')), findsNothing,
         reason: '仓储模块不渲染占位项');
@@ -1625,7 +1619,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('仓储模块'), findsOneWidget);
-    expect(find.byKey(const Key('drawer_items')), findsOneWidget);
+    expect(find.byKey(const Key('storage_tabs')), findsOneWidget);
+    expect(find.byKey(const Key('drawer_items')), findsNothing);
     expect(find.byKey(const Key('drawer_building_wardrobe')), findsNothing);
   });
 
@@ -1633,17 +1628,15 @@ void main() {
       (tester) async {
     await pumpApp(tester);
 
-    await tester.tap(find.byKey(const Key('open_drawer')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('drawer_items')));
+    await tester.tap(find.byKey(const Key('storage_tab_items')));
     await tester.pumpAndSettle();
 
-    // 全屏子页（MaterialPageRoute），底栏不在该路由上。
-    expect(find.text('物品明细'), findsOneWidget);
-    expect(find.byKey(const Key('home_bottom_nav')), findsNothing,
-        reason: '子页全屏展示，不叠底栏');
+    // V4.5.4：物品页是仓储内页签，底栏仍在；明细不再单独 push 全屏页。
+    expect(find.byKey(const Key('storage_items_list')), findsOneWidget);
+    expect(find.byKey(const Key('home_bottom_nav')), findsOneWidget,
+        reason: '四页签为仓储内页，底栏保留');
 
-    await tester.pageBack();
+    await tester.tap(find.byKey(const Key('storage_tab_query')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('phrase_field')), findsOneWidget,
         reason: '返回栈正确：子页返回回首页');
@@ -1665,12 +1658,12 @@ void main() {
   // =========== V3.7 借出入口 + 未识别确认框 ===========
   testWidgets('V3.7：仓储抽屉末项「借出管理」可进入借出页', (tester) async {
     await pumpApp(tester);
-    await tester.tap(find.byKey(const Key('open_drawer')));
+    await tester.tap(find.byKey(const Key('storage_tab_items')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('drawer_loans')), findsOneWidget);
-    expect(find.text('借出管理'), findsOneWidget);
+    expect(find.byKey(const Key('drawer_loans')), findsNothing);
+    expect(find.byKey(const Key('storage_open_loans')), findsOneWidget);
 
-    await tester.tap(find.byKey(const Key('drawer_loans')));
+    await tester.tap(find.byKey(const Key('storage_open_loans')));
     await tester.pumpAndSettle();
     expect(find.text('借出管理'), findsWidgets);
     expect(find.byKey(const Key('loan_add_fab')), findsOneWidget);
@@ -1703,12 +1696,12 @@ void main() {
   // =========== V3.7 借出入口 + 未识别确认框 ===========
   testWidgets('V3.7：仓储抽屉末项「借出管理」可进入借出页', (tester) async {
     await pumpApp(tester);
-    await tester.tap(find.byKey(const Key('open_drawer')));
+    await tester.tap(find.byKey(const Key('storage_tab_items')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('drawer_loans')), findsOneWidget);
-    expect(find.text('借出管理'), findsOneWidget);
+    expect(find.byKey(const Key('drawer_loans')), findsNothing);
+    expect(find.byKey(const Key('storage_open_loans')), findsOneWidget);
 
-    await tester.tap(find.byKey(const Key('drawer_loans')));
+    await tester.tap(find.byKey(const Key('storage_open_loans')));
     await tester.pumpAndSettle();
     expect(find.text('借出管理'), findsWidgets);
     expect(find.byKey(const Key('loan_add_fab')), findsOneWidget);

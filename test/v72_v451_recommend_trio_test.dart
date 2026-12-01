@@ -78,15 +78,19 @@ void main() {
       expect(noShoes.length, 1);
       expect(noShoes.single.map((p) => p['category']).toList(),
           <String>['top', 'bottom']);
-      expect(WardrobeRecommender.missingHint(noShoes.single), '缺鞋子');
+      // +51 口径：缺项汇总四项（不再只报鞋）。
+      expect(WardrobeRecommender.missingHint(noShoes.single),
+          '缺上装内衣、缺下装内衣、缺鞋子、缺袜子');
       expect(WardrobeRecommender.missingHint(<Map<String, Object?>>[
-        ...noShoes.single, it(3, 'shoes'),
+        ...noShoes.single, it(3, 'shoes'), it(4, 'top_underwear'),
+        it(5, 'bottom_underwear'), it(6, 'socks'),
       ]), isNull);
-      // 套装缺鞋同理。
+      // 套装缺项同理。
       final suitNoShoes = WardrobeRecommender.recommend(
-          <Map<String, Object?>>[it(4, 'suit')]);
+          <Map<String, Object?>>[it(7, 'suit')]);
       expect(suitNoShoes.length, 1);
-      expect(WardrobeRecommender.missingHint(suitNoShoes.single), '缺鞋子');
+      expect(WardrobeRecommender.missingHint(suitNoShoes.single),
+          '缺上装内衣、缺下装内衣、缺鞋子、缺袜子');
       // 主体不齐（只有上装 / 只有下装 / 只有普通衣服 / 只有鞋）→ 无可匹配。
       expect(WardrobeRecommender.recommend(
           <Map<String, Object?>>[it(5, 'top'), it(6, 'shoes')]), isEmpty);
@@ -161,13 +165,17 @@ void main() {
           isTrue);
       expect(src.contains('tops.isNotEmpty && bottoms.isNotEmpty'), isTrue);
       expect(src.contains("static String? missingHint("), isTrue);
-      expect(src.contains("return hasShoes ? null : '缺鞋子';"), isTrue);
+      // +51 口径：缺项汇总四项（上装内衣/下装内衣/鞋/袜）。
+      expect(src.contains("'缺上装内衣'"), isTrue);
+      expect(src.contains("'缺下装内衣'"), isTrue);
+      expect(src.contains("'缺鞋子'"), isTrue);
+      expect(src.contains("'缺袜子'"), isTrue);
     });
 
     test('⑩ UI 规则可解释 + 缺项提示 + 空状态「没有可匹配」（点得到）', () {
       final src = _readCode('lib/ui/wardrobe_page.dart');
       expect(src.contains("Key('wardrobe_rec_rule_hint')"), isTrue);
-      expect(src.contains('缺鞋会提示'), isTrue);
+      expect(src.contains('缺哪件提示哪件'), isTrue);
       expect(src.contains("Key('wardrobe_rec_empty')"), isTrue);
       expect(src.contains('没有可匹配的穿搭'), isTrue);
       expect(src.contains('没分上/下装的衣服不算主体'), isTrue);

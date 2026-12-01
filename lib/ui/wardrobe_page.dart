@@ -39,11 +39,18 @@ class _WardrobePageState extends State<WardrobePage> {
   String _filterOccasion = 'all_occasions';
   String _filterStatus = 'all_status';
 
+  // V4.5.2（+51）：筛选面板默认折叠，给物品列表腾出可视区。
+  // 展开后四行 chips 原样出现（一个不删），开关只管显隐、不改过滤口径。
+  bool _filtersExpanded = false;
+
   // 推荐签输入。
   final TextEditingController _tempController = TextEditingController(text: '20');
   bool _rainy = false;
   String _recSeason = 'autumn';
   String _recOccasion = 'daily';
+  // V4.5.2（+51）：内搭/配饰「需要才推」——默认不勾，勾了才纳入推荐。
+  bool _includeInner = false;
+  bool _includeAccessories = false;
   List<List<Map<String, Object?>>> _recSets = const <List<Map<String, Object?>>>[];
   bool _recLoaded = false;
 
@@ -148,8 +155,11 @@ class _WardrobePageState extends State<WardrobePage> {
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     return Column(
       children: <Widget>[
-        _buildSeasonCard(nowMs),
-        _buildFilterBar(),
+        _buildFilterHeader(),
+        if (_filtersExpanded) ...<Widget>[
+          _buildSeasonCard(nowMs),
+          _buildFilterBar(),
+        ],
         Expanded(
           child: _filteredItems.isEmpty
               ? Center(
@@ -185,6 +195,64 @@ class _WardrobePageState extends State<WardrobePage> {
       ],
     );
   }
+
+  /// V4.5.2（+51）：筛选折叠头——一行摘要 + 展开/收起开关。
+  /// 默认收起，四行 chips 与换季卡收进 [if (_filtersExpanded)]；
+  /// 摘要只反映当前 [filter] 值，不改过滤口径。
+  Widget _buildFilterHeader() {
+    final group = _filterGroup == 'all'
+        ? '全部'
+        : (WardrobeCatalog.categoryLabels[_filterGroup] ?? _filterGroup);
+    final season = _filterSeason == 'all_seasons'
+        ? '季节不限'
+        : (WardrobeCatalog.seasonLabels[_filterSeason] ?? _filterSeason);
+    final occasion = _filterOccasion == 'all_occasions'
+        ? '场合不限'
+        : (WardrobeCatalog.occasionLabels[_filterOccasion] ?? _filterOccasion);
+    final status = _filterStatus == 'all_status' ? '状态不限' : _statusText(_filterStatus);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+      child: InkWell(
+        key: const Key('wardrobe_filter_toggle'),
+        onTap: () => setState(() => _filtersExpanded = !_filtersExpanded),
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          decoration: BoxDecoration(
+            color: Theme.of(context).colorScheme.surfaceContainerHighest,
+            borderRadius: BorderRadius.circular(10),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          child: Row(
+            children: <Widget>[
+              const Icon(Icons.filter_list, size: 18),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  '筛选：$group · $season · $occasion · $status',
+                  key: const Key('wardrobe_filter_summary'),
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                _filtersExpanded ? '收起' : '展开',
+                style: const TextStyle(fontSize: 12, color: Colors.teal),
+              ),
+              Icon(
+                _filtersExpanded ? Icons.expand_less : Icons.expand_more,
+                size: 18,
+                color: Colors.teal,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 状态展示文案（与 chips 同款，复用 displayLabel 口径）。
+  String _statusText(String status) => WardrobeCatalog.statusLabel(status, 'clothes');
 
   /// 换季卡片：手动选当前季节 → 提示可收（红线：只提醒，不动数据）。
   Widget _buildSeasonCard(int nowMs) {
@@ -335,10 +403,10 @@ class _WardrobePageState extends State<WardrobePage> {
             return ClipRRect(
               borderRadius: BorderRadius.circular(6),
               child: Image.file(photo,
-                  width: 48, height: 48, fit: BoxFit.cover),
+                  width: 72, height: 72, fit: BoxFit.cover),
             );
           }
-          return const Icon(Icons.checkroom, color: Colors.grey);
+          return const Icon(Icons.checkroom, size: 40, color: Colors.grey);
         }),
         onLongPress: () => _confirmDeleteItem(it),
         // +43 返工②：点卡片进详情（此前只能删除不能编辑——PM 验收口径）。
@@ -563,6 +631,17 @@ class _WardrobePageState extends State<WardrobePage> {
     String season = existing?['season'] as String? ?? 'all';
     String occasion = existing?['occasion'] as String? ?? 'daily';
     int? locationId = (existing?['location_id'] as num?)?.toInt();
+    // V4.5.2（+51）：一级/二级下拉（都从「位置」页签的数据带过来）。
+    // 回填时把已有落点拆成「顶层柜 + 其下节点」；没有就都空（选填）。
+    int? topLocationId;
+    int? subLocationId;
+    if (locationId != null) {
+      final root = _rootLocationId(locationId);
+      if (root != null) {
+        topLocationId = root;
+        if (root != locationId) subLocationId = locationId;
+      }
+    }
     String? photoName = existing?['photo_path'] as String?;
     if (photoName != null && photoName.isEmpty) photoName = null;
 
@@ -711,28 +790,49 @@ class _WardrobePageState extends State<WardrobePage> {
                   ],
                 ),
                 const SizedBox(height: 6),
-                // 独立位置树（柜/层/格 平铺下拉；与仓储位置完全隔离）。
+                // V4.5.2（+51）：一级/二级选框——选项全部来自「位置」页签
+                // 维护的位置树；新建/改名/删除只在位置页签做，表单不再外挂新建入口。
+                // 落点取最深选中项（二级选了用二级，否则一级），可空=不指定。
                 DropdownButtonFormField<int?>(
-                  initialValue: locationId,
+                  key: const Key('wardrobe_location_top'),
+                  initialValue: topLocationId,
                   isExpanded: true,
-                  decoration: const InputDecoration(labelText: '收在哪里（衣柜/鞋柜/包柜）'),
+                  decoration: const InputDecoration(labelText: '一级位置（柜）'),
                   items: <DropdownMenuItem<int?>>[
                     const DropdownMenuItem<int?>(
                         value: null, child: Text('不指定')),
-                    for (final l in _locations)
+                    for (final l in _locations.where((x) => x['parent_id'] == null))
                       DropdownMenuItem<int?>(
                         value: l['id'] as int,
-                        child: Text(_locationPathLabel(l)),
+                        child: Text(l['name'] as String),
                       ),
                   ],
-                  onChanged: (v) => setSheetState(() => locationId = v),
+                  onChanged: (v) => setSheetState(() {
+                    topLocationId = v;
+                    subLocationId = null;
+                    locationId = v;
+                  }),
                 ),
-                TextButton.icon(
-                  key: const Key('wardrobe_location_add'),
-                  icon: const Icon(Icons.add, size: 16),
-                  label: const Text('新建位置（柜/层/格）'),
-                  onPressed: () => _addLocation(sheetContext, setSheetState,
-                      (id) => setSheetState(() => locationId = id)),
+                DropdownButtonFormField<int?>(
+                  key: const Key('wardrobe_location_sub'),
+                  initialValue: subLocationId,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: '二级位置（层/格，选填）'),
+                  items: <DropdownMenuItem<int?>>[
+                    const DropdownMenuItem<int?>(
+                        value: null, child: Text('不指定')),
+                    for (final l in _locations.where((x) =>
+                        topLocationId != null &&
+                        (x['parent_id'] as num?)?.toInt() == topLocationId))
+                      DropdownMenuItem<int?>(
+                        value: l['id'] as int,
+                        child: Text(l['name'] as String),
+                      ),
+                  ],
+                  onChanged: (v) => setSheetState(() {
+                    subLocationId = v;
+                    locationId = v ?? topLocationId;
+                  }),
                 ),
                 const SizedBox(height: 12),
                 Row(
@@ -800,95 +900,27 @@ class _WardrobePageState extends State<WardrobePage> {
     if (saved == true) await _reload();
   }
 
-  String _locationPathLabel(Map<String, Object?> loc) {
-    // 拼「柜/层/格」路径（parent_id 链向上找，最多三层）。
+  /// 沿 parent_id 链找最顶层（一级柜）的 id。
+  int? _rootLocationId(int id) {
     final byId = <int, Map<String, Object?>>{
       for (final l in _locations) l['id'] as int: l,
     };
-    final parts = <String>[loc['name'] as String];
-    var parent = (loc['parent_id'] as num?)?.toInt();
+    var cur = byId[id];
     var depth = 0;
-    while (parent != null && depth < 3) {
-      final p = byId[parent];
-      if (p == null) break;
-      parts.insert(0, p['name'] as String);
-      parent = (p['parent_id'] as num?)?.toInt();
+    while (cur != null && depth < 4) {
+      final parent = (cur['parent_id'] as num?)?.toInt();
+      if (parent == null) return cur['id'] as int;
+      cur = byId[parent];
       depth++;
     }
-    return parts.join(' / ');
+    return null;
   }
 
-  Future<void> _addLocation(
-    BuildContext sheetContext,
-    StateSetter setSheetState,
-    ValueChanged<int> onCreated,
-  ) async {
-    final nameC = TextEditingController();
-    int? parentId;
-    final created = await showDialog<int>(
-      context: sheetContext,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (dialogContext, setDialogState) => AlertDialog(
-          title: const Text('新建位置'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              TextField(
-                key: const Key('wardrobe_location_name'),
-                controller: nameC,
-                decoration: const InputDecoration(labelText: '名称（如 主卧衣柜）'),
-              ),
-              const SizedBox(height: 8),
-              DropdownButtonFormField<int?>(
-                initialValue: parentId,
-                isExpanded: true,
-                decoration: const InputDecoration(labelText: '挂在哪层（柜→层→格）'),
-                items: <DropdownMenuItem<int?>>[
-                  const DropdownMenuItem<int?>(
-                      value: null, child: Text('顶级（柜）')),
-                  for (final l in _locations)
-                    DropdownMenuItem<int?>(
-                      value: l['id'] as int,
-                      child: Text(_locationPathLabel(l)),
-                    ),
-                ],
-                onChanged: (v) => setDialogState(() => parentId = v),
-              ),
-            ],
-          ),
-          actions: <Widget>[
-            TextButton(
-                onPressed: () => Navigator.pop(dialogContext),
-                child: const Text('取消')),
-            FilledButton(
-              key: const Key('wardrobe_location_save'),
-              onPressed: () async {
-                try {
-                  final id = await widget.store
-                      .addLocation(nameC.text, parentId: parentId);
-                  if (dialogContext.mounted) Navigator.pop(dialogContext, id);
-                } on ArgumentError catch (e) {
-                  if (dialogContext.mounted) {
-                    ScaffoldMessenger.of(dialogContext)
-                        .showSnackBar(SnackBar(content: Text('${e.message}')));
-                  }
-                }
-              },
-              child: const Text('保存'),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (created != null) {
-      onCreated(created);
-      setSheetState(() {});
-    }
-  }
-
-  // ---------- 位置签（V4.4.9 PM 口径：位置列表可增删改、自由命名） ----------
+  // ---------- 位置签（V4.5.2 +51：一级=柜；点一级加二级层/格） ----------
 
   Widget _buildLocationsTab() {
+    // V4.5.2（+51）：列表只列一级（柜）；二级（层/格）点一级进管理弹层。
+    final tops = _locations.where((l) => l['parent_id'] == null).toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
@@ -897,34 +929,42 @@ class _WardrobePageState extends State<WardrobePage> {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: <Widget>[
-              const Text('衣橱位置（名称自建，柜/层/格三层可选）',
-                  style: TextStyle(fontSize: 13, color: Colors.grey)),
+              const Expanded(
+                child: Text('衣橱位置（先加一级，点一级加二级）',
+                    style: TextStyle(fontSize: 13, color: Colors.grey)),
+              ),
               FilledButton.tonalIcon(
                 key: const Key('wardrobe_location_tab_add'),
                 icon: const Icon(Icons.add, size: 16),
-                label: const Text('加位置'),
-                onPressed: () => _showLocationForm(null),
+                label: const Text('加一级'),
+                onPressed: () => _showLocationForm(null, parentId: null),
               ),
             ],
           ),
         ),
         Expanded(
-          child: _locations.isEmpty
+          child: tops.isEmpty
               ? Center(
                   key: const Key('wardrobe_location_empty'),
-                  child: Text('还没有位置，加一个吧',
+                  child: Text('还没有一级位置，加一个吧',
                       style: TextStyle(color: Colors.grey)))
               : ListView.builder(
                   key: const Key('wardrobe_location_list'),
                   padding: const EdgeInsets.fromLTRB(12, 4, 12, 80),
-                  itemCount: _locations.length,
+                  itemCount: tops.length,
                   itemBuilder: (context, index) {
-                    final l = _locations[index];
+                    final l = tops[index];
+                    final subCount = _locations
+                        .where((x) =>
+                            (x['parent_id'] as num?)?.toInt() == l['id'])
+                        .length;
                     return Card(
                       key: Key('wardrobe_location_${l['id']}'),
                       margin: const EdgeInsets.symmetric(vertical: 4),
                       child: ListTile(
-                        title: Text(_locationPathLabel(l)),
+                        title: Text(l['name'] as String),
+                        subtitle: Text('二级位置 $subCount 个 · 点此管理'),
+                        onTap: () => _showSubLocations(l),
                         trailing: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: <Widget>[
@@ -949,62 +989,96 @@ class _WardrobePageState extends State<WardrobePage> {
     );
   }
 
-  /// 位置新建/改名对话框（名称自由填写；上级可选，不挂=顶级）。
-  Future<void> _showLocationForm(Map<String, Object?>? existing) async {
-    final nameC =
-        TextEditingController(text: existing?['name'] as String? ?? '');
-    int? parentId = (existing?['parent_id'] as num?)?.toInt();
-    final saved = await showDialog<bool>(
+  /// 二级位置管理弹层：列出该一级下的层/格，可加/改名/删除。
+  Future<void> _showSubLocations(Map<String, Object?> top) async {
+    final topId = top['id'] as int;
+    await showModalBottomSheet<void>(
       context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (dialogContext, setDialogState) => AlertDialog(
-          title: Text(existing == null ? '新建位置' : '编辑位置'),
-          content: Column(
+      isScrollControlled: true,
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+          child: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              TextField(
-                key: const Key('wardrobe_location_name'),
-                controller: nameC,
-                decoration: const InputDecoration(labelText: '名称（如 主卧衣柜）'),
+              Text('${top['name']} · 二级位置',
+                  style: const TextStyle(
+                      fontSize: 16, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 8),
+              ..._locations
+                  .where((x) => (x['parent_id'] as num?)?.toInt() == topId)
+                  .map((sub) => ListTile(
+                        key: Key('wardrobe_sub_location_${sub['id']}'),
+                        title: Text(sub['name'] as String),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            IconButton(
+                              key: Key('wardrobe_sub_edit_${sub['id']}'),
+                              icon: const Icon(Icons.edit, size: 20),
+                              onPressed: () => _showLocationForm(sub),
+                            ),
+                            IconButton(
+                              key: Key('wardrobe_sub_del_${sub['id']}'),
+                              icon: const Icon(Icons.delete_outline, size: 20),
+                              onPressed: () => _confirmDeleteLocation(sub),
+                            ),
+                          ],
+                        ),
+                      )),
+              const SizedBox(height: 8),
+              FilledButton.tonalIcon(
+                key: const Key('wardrobe_sub_location_add'),
+                icon: const Icon(Icons.add, size: 16),
+                label: const Text('加二级位置（层/格）'),
+                onPressed: () => _showLocationForm(null, parentId: topId),
               ),
-              if (existing == null) ...<Widget>[
-                const SizedBox(height: 8),
-                DropdownButtonFormField<int?>(
-                  initialValue: parentId,
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                      labelText: '挂在哪层（可选，柜→层→格）'),
-                  items: <DropdownMenuItem<int?>>[
-                    const DropdownMenuItem<int?>(
-                        value: null, child: Text('顶级（柜）')),
-                    for (final l in _locations)
-                      DropdownMenuItem<int?>(
-                        value: l['id'] as int,
-                        child: Text(_locationPathLabel(l)),
-                      ),
-                  ],
-                  onChanged: (v) => setDialogState(() => parentId = v),
-                ),
-              ],
             ],
           ),
-          actions: <Widget>[
-            TextButton(
-                onPressed: () => Navigator.pop(dialogContext, false),
-                child: const Text('取消')),
-            FilledButton(
-              key: const Key('wardrobe_location_save'),
-              onPressed: () => Navigator.pop(dialogContext, true),
-              child: const Text('保存'),
-            ),
-          ],
         ),
+      ),
+    );
+  }
+
+  /// V4.5.2（+51）：位置新建/改名对话框。
+  /// 新建一律由调用方给定层级——一级 parentId=null，二级 parentId=该一级 id；
+  /// 弹窗只填名称，不再让用户自己挑上级（避免层级错挂）。
+  Future<void> _showLocationForm(
+    Map<String, Object?>? existing, {
+    int? parentId,
+  }) async {
+    final nameC =
+        TextEditingController(text: existing?['name'] as String? ?? '');
+    final effectiveParent =
+        existing == null ? parentId : (existing['parent_id'] as num?)?.toInt();
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(existing == null
+            ? (effectiveParent == null ? '新建一级位置' : '新建二级位置')
+            : '编辑位置'),
+        content: TextField(
+          key: const Key('wardrobe_location_name'),
+          controller: nameC,
+          decoration: const InputDecoration(labelText: '名称（如 主卧衣柜 / 第二层）'),
+        ),
+        actions: <Widget>[
+          TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('取消')),
+          FilledButton(
+            key: const Key('wardrobe_location_save'),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('保存'),
+          ),
+        ],
       ),
     );
     if (saved != true) return;
     try {
       if (existing == null) {
-        await widget.store.addLocation(nameC.text, parentId: parentId);
+        await widget.store.addLocation(nameC.text, parentId: effectiveParent);
       } else {
         await widget.store
             .updateLocationName(existing['id'] as int, nameC.text);
@@ -1270,8 +1344,9 @@ class _WardrobePageState extends State<WardrobePage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          const Text('规则：每套 = 上装+下装（或套装/连衣裙），'
-              '鞋子/帽子/包/配饰/外套有则配、缺鞋会提示。天气场合决定候选范围。',
+          const Text('规则：每套 = 上装+下装（或套装/连衣裙）+ 上装内衣+下装内衣'
+              '+鞋子+袜子；缺哪件提示哪件。内搭/配饰按需勾选才纳入，'
+              '天气场合决定候选范围。',
               key: Key('wardrobe_rec_rule_hint'),
               style: TextStyle(fontSize: 12, color: Colors.teal)),
           const SizedBox(height: 8),
@@ -1328,6 +1403,25 @@ class _WardrobePageState extends State<WardrobePage> {
                 ),
             ],
           ),
+          const SizedBox(height: 6),
+          // V4.5.2（+51）：内搭/配饰「需要才推」——默认不勾，勾了才纳入。
+          Wrap(
+            spacing: 4,
+            children: <Widget>[
+              FilterChip(
+                key: const Key('wardrobe_rec_include_inner'),
+                label: const Text('加内搭', style: TextStyle(fontSize: 12)),
+                selected: _includeInner,
+                onSelected: (v) => setState(() => _includeInner = v),
+              ),
+              FilterChip(
+                key: const Key('wardrobe_rec_include_accessories'),
+                label: const Text('加配饰', style: TextStyle(fontSize: 12)),
+                selected: _includeAccessories,
+                onSelected: (v) => setState(() => _includeAccessories = v),
+              ),
+            ],
+          ),
           const SizedBox(height: 10),
           FilledButton.icon(
             key: const Key('wardrobe_recommend_button'),
@@ -1344,7 +1438,8 @@ class _WardrobePageState extends State<WardrobePage> {
             ),
           if (_recLoaded && _recSets.isEmpty)
             const Text('没有可匹配的穿搭：需上装+下装（或套装/连衣裙），'
-                '且干净在柜。没分上/下装的衣服不算主体，点编辑补个子类。',
+                '且干净在柜。内衣/鞋袜缺项会提示但不砍套。'
+                '没分上/下装的衣服不算主体，点编辑补个子类。',
                 key: Key('wardrobe_rec_empty'),
                 style: TextStyle(color: Colors.grey)),
           for (var i = 0; i < _recSets.length; i++)
@@ -1368,7 +1463,11 @@ class _WardrobePageState extends State<WardrobePage> {
                 (it['season'] as String) == 'all') &&
             (it['occasion'] as String) == _recOccasion)
         .toList();
-    final sets = WardrobeRecommender.recommend(candidates);
+    final sets = WardrobeRecommender.recommend(
+      candidates,
+      includeInner: _includeInner,
+      includeAccessories: _includeAccessories,
+    );
     if (!mounted) return;
     setState(() {
       if (season != suggested && _recSeason != suggested) {

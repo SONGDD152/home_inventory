@@ -365,12 +365,18 @@ class _DiningTodayPageState extends State<DiningTodayPage> {
         onLongPress: () => _confirmDeleteMeal(m),
         title: Row(
           children: <Widget>[
-            Text('${m['meal_type']} · ${m['recipe_name']}',
-                style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    decoration:
-                        eaten ? TextDecoration.lineThrough : null)),
+            // V4.5.2（+51）：菜名用户自建可任意长，放 Expanded 内省略，
+            // 不再让裸 Text 把状态标签挤出屏幕右缘。
+            Expanded(
+              child: Text('${m['meal_type']} · ${m['recipe_name']}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      decoration:
+                          eaten ? TextDecoration.lineThrough : null)),
+            ),
             const SizedBox(width: 8),
             Container(
               padding:

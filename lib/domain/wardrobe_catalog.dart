@@ -35,6 +35,12 @@ class WardrobeCatalog {
     'outer': catClothes,
     'dress': catClothes,
     'suit': catClothes,
+    'top_underwear': catClothes,
+    'bottom_underwear': catClothes,
+    'socks': catClothes,
+    // V4.5.2（+51）：内搭两件（勾选才参与推荐）。
+    'top_inner': catClothes,
+    'bottom_inner': catClothes,
   };
 
   /// 旧细类展示名（详情/编辑回填时给用户看原名，便于认件）。
@@ -44,6 +50,13 @@ class WardrobeCatalog {
     'outer': '外套',
     'dress': '连衣裙',
     'suit': '套装',
+    // V4.5.2（+51）：内衣两件 + 袜子（衣服子类，参与推荐六件套）。
+    'top_underwear': '上装内衣',
+    'bottom_underwear': '下装内衣',
+    'socks': '袜子',
+    // V4.5.2（+51）：内搭两件（衣服子类，勾选才参与推荐）。
+    'top_inner': '上装内搭',
+    'bottom_inner': '下装内搭',
   };
 
   /// V4.4.8（+47 PM 拍板恢复两级录入）：「衣服」大类下的子类列表
@@ -52,6 +65,8 @@ class WardrobeCatalog {
   /// 恢复后旧记录自动显示回子类）。
   static const List<String> clothesSubCategories = <String>[
     'top', 'bottom', 'outer', 'dress', 'suit',
+    'top_underwear', 'bottom_underwear', 'socks',
+    'top_inner', 'bottom_inner',
   ];
 
   /// 衣服子类显示名（录入 chips 用，不带「衣服·」前缀）。
@@ -199,6 +214,10 @@ class WardrobeRecommender {
   static List<List<Map<String, Object?>>> recommend(
     List<Map<String, Object?>> items, {
     int maxSets = 3,
+    // V4.5.2（+51 PM 口径）：内搭/配饰「需要才推」——UI 默认不勾，勾了才纳入。
+    // includeAccessories 默认 true 仅为兼容 +50 旧测试口径；UI 显式传勾选值。
+    bool includeInner = false,
+    bool includeAccessories = true,
   }) {
     // 子类别名（与 WardrobeCatalog.clothesSubCategories 同源字面量，
     // 常量公开在 catalog 里避免两处漂移）。
@@ -207,6 +226,13 @@ class WardrobeRecommender {
     const dress = 'dress';
     const suit = 'suit';
     const outer = 'outer';
+    // V4.5.2（+51）：六件套新增内衣两件 + 袜子。
+    const topUnderwear = 'top_underwear';
+    const bottomUnderwear = 'bottom_underwear';
+    const socks = 'socks';
+    // V4.5.2（+51）：内搭两件（勾选才纳入，非必选项）。
+    const topInner = 'top_inner';
+    const bottomInner = 'bottom_inner';
 
     List<Map<String, Object?>> of(String rawCat) => items
         .where((i) => (i['category'] as String? ?? '') == rawCat)
@@ -224,6 +250,13 @@ class WardrobeRecommender {
     final bags = of(WardrobeCatalog.catBag);
     final accessories = of(WardrobeCatalog.catAccessory);
     final outers = of(outer);
+    // 六件套必选项（缺则提示，不砍套）。
+    final topUnderwears = of(topUnderwear);
+    final bottomUnderwears = of(bottomUnderwear);
+    final socksList = of(socks);
+    // 内搭两件（勾选才纳入，非必选项；缺不提示）。
+    final topInners = of(topInner);
+    final bottomInners = of(bottomInner);
 
     // 主体缺失（无上装或下装、且无套装替补）→ 不出套（UI 提示无可匹配）。
     // 鞋子缺失**不拦**——照常出套，UI 用 missingHint 提示「缺鞋子」。
@@ -259,7 +292,32 @@ class WardrobeRecommender {
       // 每套 = 主体（上装+下装 或 套装单件）+ 鞋子（必选）+ 其他件
       //（候选已按天气场合筛，有则配、轮换）。
       final set = <Map<String, Object?>>[...bodies[n]];
+      // V4.5.2（+51 PM 拍板）：六件必选项顺序 = 上装内衣 → 下装内衣 →
+      // 鞋子 → 袜子（有则配，缺照常出套由 missingHint 汇总缺项）。
+      if (topUnderwears.isNotEmpty) {
+        set.add(topUnderwears[n % topUnderwears.length]);
+      }
+      if (bottomUnderwears.isNotEmpty) {
+        set.add(bottomUnderwears[n % bottomUnderwears.length]);
+      }
       if (shoes.isNotEmpty) set.add(shoes[n % shoes.length]);
+      if (socksList.isNotEmpty) set.add(socksList[n % socksList.length]);
+      // 内搭两件：PM 口径「需要才推，不需要就不推」——UI 勾选才纳入，
+      // 缺不提示（非必选项）。候选同样已由 UI 按季节+场合筛过。
+      if (includeInner) {
+        if (topInners.isNotEmpty) {
+          set.add(topInners[n % topInners.length]);
+        }
+        if (bottomInners.isNotEmpty) {
+          set.add(bottomInners[n % bottomInners.length]);
+        }
+      }
+      // 配饰（帽子/包/配饰/外套）：同样「需要才推」——UI 勾选才纳入。
+      // 候选已由 UI 按季节+场合筛过；这里只做有则配、轮换，不做天气推断魔法。
+      if (!includeAccessories) {
+        sets.add(set);
+        continue;
+      }
       if (hats.isNotEmpty) set.add(hats[n % hats.length]);
       if (bags.isNotEmpty) set.add(bags[n % bags.length]);
       if (accessories.isNotEmpty) {
@@ -271,12 +329,21 @@ class WardrobeRecommender {
     return sets;
   }
 
-  /// 一套穿搭的缺项提示（PM 补充口径「鞋子提示缺项」）：
-  /// 缺鞋返回「缺鞋子」，不缺返回 null。纯函数、UI 与测试共用同一口径。
+  /// 一套穿搭的缺项提示（V4.5.2 +51 PM 口径「没有的提醒缺项」）：
+  /// 六件必选项里的**上装内衣/下装内衣/鞋子/袜子**缺哪件报哪件，多项用
+  /// 「、」连接（主体上装+下装不齐不出套，故不列缺项）；全齐返回 null。
+  /// 内搭/配饰是「需要才推」的可选项，缺不提示。纯函数、UI 与测试同源。
   static String? missingHint(List<Map<String, Object?>> set) {
-    final hasShoes = set.any((p) =>
-        (p['category'] as String? ?? '') == WardrobeCatalog.catShoes);
-    return hasShoes ? null : '缺鞋子';
+    final cats = <String>{
+      for (final p in set) p['category'] as String? ?? '',
+    };
+    final missing = <String>[
+      if (!cats.contains('top_underwear')) '缺上装内衣',
+      if (!cats.contains('bottom_underwear')) '缺下装内衣',
+      if (!cats.contains(WardrobeCatalog.catShoes)) '缺鞋子',
+      if (!cats.contains('socks')) '缺袜子',
+    ];
+    return missing.isEmpty ? null : missing.join('、');
   }
 
   /// 久未穿的排前：last_used_at 升序；null（从未穿过）按 created_at 升序。

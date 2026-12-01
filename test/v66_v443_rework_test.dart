@@ -121,7 +121,8 @@ void main() {
       final noShoes = WardrobeRecommender.recommend(
           <Map<String, Object?>>[it(9, 'top'), it(10, 'bottom')]);
       expect(noShoes.length, 1);
-      expect(WardrobeRecommender.missingHint(noShoes.single), '缺鞋子');
+      expect(WardrobeRecommender.missingHint(noShoes.single),
+          '缺上装内衣、缺下装内衣、缺鞋子、缺袜子');
     });
 
     test('④ 概况聚合口径：五类平级直出（旧细类归一并入衣服，+44 改写）', () {

@@ -168,19 +168,22 @@ void main() {
     await life.setTodoStatus('schedule_reminder', 3, TodoStatus.done);
 
     final content = await serviceOf(life, work).buildContent(today);
-    final iPending = content.indexOf('## 未完成');
-    final iDoing = content.indexOf('## 今日进行中');
-    final iDone = content.indexOf('## 已完成');
-    final iTomorrow = content.indexOf('## 明日前瞻');
+    // +51 中文编号六段式（原 `## ` 改为 `一、`~`六、`）。
+    final iPending = content.indexOf('一、未完成');
+    final iDoing = content.indexOf('二、今日进行中');
+    final iDone = content.indexOf('三、已完成');
+    final iTomorrow = content.indexOf('四、明日前瞻');
     expect(iPending, lessThan(iDoing));
     expect(iDoing, lessThan(iDone));
     expect(iDone, lessThan(iTomorrow));
     expect(content, contains('明日待办'));
-    // 三段各自归位。
-    expect(content.split('## 未完成').last.split('## ').first, contains('甲待办'));
-    expect(content.split('## 今日进行中').last.split('## ').first,
+    // 三段各自归位（按中文编号段标题切分）。
+    expect(content.split('一、未完成').last.split('二、今日进行中').first,
+        contains('甲待办'));
+    expect(content.split('二、今日进行中').last.split('三、已完成').first,
         contains('乙在做'));
-    expect(content.split('## 已完成').last.split('## ').first, contains('丙做完'));
+    expect(content.split('三、已完成').last.split('四、明日前瞻').first,
+        contains('丙做完'));
   });
 
   // ─────────────── ④ 源码级锁 ───────────────
@@ -194,7 +197,7 @@ void main() {
     final agenda = File('lib/domain/todo_agenda.dart').readAsStringSync();
 
     expect(pubspec, contains('lunar:'), reason: '月历阴历依赖已引入');
-    expect(pubspec, contains('4.5.1+50'), reason: '版号 +50（V4.5.1 推荐三件套返工版；+49 为 V4.5.0 照片随备份打包版已上线）');
+    expect(pubspec, contains('4.5.2+51'), reason: '版号 +51（V4.5.2 布局与日报导出返工版；+50 为 V4.5.1 推荐三件套返工版已上线）');
     expect(pubspec, contains('uses-material-design: true'),
         reason: '图标字体必须打包（V4.1.5 根因修复）');
     expect(sched, contains('tristate: true'), reason: '三态勾选');

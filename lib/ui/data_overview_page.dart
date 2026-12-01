@@ -242,12 +242,18 @@ class _DataOverviewPageState extends State<DataOverviewPage> {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 3),
       child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           Text(label, style: const TextStyle(fontSize: 13, color: Colors.grey)),
-          Text(value,
-              key: Key('data_overview_${label.replaceAll(' ', '_')}'),
-              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
+          const SizedBox(width: 8),
+          // V4.5.2（+51）：五类/季节分布等长文本放 Expanded 自动折行，
+          // 不再用裸 Row 撑出屏幕右缘（真机截图：冬 15 件被截断）。
+          Expanded(
+            child: Text(value,
+                key: Key('data_overview_${label.replaceAll(' ', '_')}'),
+                textAlign: TextAlign.right,
+                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
+          ),
         ],
       ),
     );

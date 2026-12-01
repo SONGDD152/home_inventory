@@ -327,7 +327,8 @@ void main() {
         item(6, 'top'), item(7, 'bottom'),
       ]);
       expect(noShoes.length, 1);
-      expect(WardrobeRecommender.missingHint(noShoes.single), '缺鞋子');
+      expect(WardrobeRecommender.missingHint(noShoes.single),
+          '缺上装内衣、缺下装内衣、缺鞋子、缺袜子');
     });
 
     test('⑫ suggestedSeason + 催办文案 + 等待天数', () {
@@ -593,9 +594,9 @@ void main() {
       expect(overviewSrc.contains("'data_overview_wardrobe'"), isTrue);
     });
 
-    test('㉒ 版号锁：pubspec 4.5.1+50（V4.5.1 推荐三件套返工版）', () {
+    test('㉒ 版号锁：pubspec 4.5.2+51（V4.5.2 布局与日报导出返工版）', () {
       final pubspec = File('pubspec.yaml').readAsStringSync();
-      expect(pubspec, contains('version: 4.5.1+50'));
+      expect(pubspec, contains('version: 4.5.2+51'));
       // image_picker 依赖留痕（PM 拍板加原生依赖）。
       expect(pubspec, contains('image_picker:'));
     });

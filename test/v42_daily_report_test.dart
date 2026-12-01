@@ -351,7 +351,12 @@ void main() {
 
     // 导出里出现的未完成条目必须**只有**这一条。
     final content = await service.buildContent(DateTime.now());
-    final unprocessedBlock = content.split('## 未完成').last.split('## ').first;
+    // +51 中文编号六段式：按段标题切分（原 `## 未完成` / `## `）。
+    final unprocessedBlock = content
+        .split('一、未完成 · 今日待办未完成：')
+        .last
+        .split('二、今日进行中：')
+        .first;
     expect(unprocessedBlock, contains('还书'));
     expect(unprocessedBlock, isNot(contains('交电费')),
         reason: '已处理的条目不得出现在未完成清单里');

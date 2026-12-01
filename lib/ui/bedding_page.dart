@@ -36,6 +36,9 @@ class _BeddingPageState extends State<BeddingPage> {
   String _filterCategory = 'all';
   String _filterStatus = 'all_status';
 
+  // V4.5.2（+51）：与衣橱同款——筛选默认折叠，给床品列表腾可视区。
+  bool _filtersExpanded = false;
+
   String? _seasonHint;
   bool _showSeasonHint = false;
 
@@ -165,8 +168,11 @@ class _BeddingPageState extends State<BeddingPage> {
   Widget _buildItemsTab(int nowMs) {
     return Column(
       children: <Widget>[
-        _buildSeasonCard(nowMs),
-        _buildFilterBar(),
+        _buildFilterHeader(),
+        if (_filtersExpanded) ...<Widget>[
+          _buildSeasonCard(nowMs),
+          _buildFilterBar(),
+        ],
         Expanded(
           child: _filteredItems.isEmpty
               ? Center(
@@ -194,6 +200,55 @@ class _BeddingPageState extends State<BeddingPage> {
                 ),
         ),
       ],
+    );
+  }
+
+  /// V4.5.2（+51）：筛选折叠头（与衣橱同款）——一行摘要 + 展开/收起。
+  Widget _buildFilterHeader() {
+    final category = _filterCategory == 'all'
+        ? '全部'
+        : (BeddingCatalog.categoryLabels[_filterCategory] ?? _filterCategory);
+    final status = _filterStatus == 'all_status'
+        ? '状态不限'
+        : BeddingCatalog.statusLabel(_filterStatus);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+      child: InkWell(
+        key: const Key('bedding_filter_toggle'),
+        onTap: () => setState(() => _filtersExpanded = !_filtersExpanded),
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          decoration: BoxDecoration(
+            color: Theme.of(context).colorScheme.surfaceContainerHighest,
+            borderRadius: BorderRadius.circular(10),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          child: Row(
+            children: <Widget>[
+              const Icon(Icons.filter_list, size: 18),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  '筛选：$category · $status',
+                  key: const Key('bedding_filter_summary'),
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                _filtersExpanded ? '收起' : '展开',
+                style: const TextStyle(fontSize: 12, color: Colors.teal),
+              ),
+              Icon(
+                _filtersExpanded ? Icons.expand_less : Icons.expand_more,
+                size: 18,
+                color: Colors.teal,
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 

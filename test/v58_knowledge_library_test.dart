@@ -386,7 +386,7 @@ void main() {
         overview: InventoryOverviewReader(life: life, work: work),
         knowledgeReader: store);
     final emptyContent = await empty.buildContent(today);
-    expect(emptyContent.contains('## 今日学习'), isFalse,
+    expect(emptyContent.contains('七、今日学习'), isFalse,
         reason: '知识段有则显示、无则不出现（PM 拍板）');
 
     // 有知识条目 → 段出现，带模板前缀与成熟度。
@@ -404,7 +404,7 @@ void main() {
         overview: InventoryOverviewReader(life: life, work: work),
         knowledgeReader: store);
     final content = await service.buildContent(today);
-    expect(content.contains('## 今日学习'), isTrue);
+    expect(content.contains('七、今日学习'), isTrue);
     expect(content.contains('写作手法拆解·《白夜行》'), isTrue);
     expect(content.contains('🔴'), isFalse, reason: '普通模板默认青果🟤');
     expect(content.contains('🟤'), isTrue);
@@ -416,7 +416,7 @@ void main() {
         reminders: life,
         overview: InventoryOverviewReader(life: life, work: work));
     final legacyContent = await legacy.buildContent(today);
-    expect(legacyContent.contains('## 今日学习'), isFalse);
+    expect(legacyContent.contains('七、今日学习'), isFalse);
     await store.close();
   });
 }

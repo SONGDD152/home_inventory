@@ -68,16 +68,24 @@ class _DailyReportPageState extends State<DailyReportPage> {
   }
 
   Future<void> _pickDate() async {
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: _date,
-      firstDate: DateTime.now().subtract(const Duration(days: 365)),
-      lastDate: DateTime.now().add(const Duration(days: 30)),
-    );
+    final picked = await _pickDateFrom(_date);
     if (picked == null) return;
     setState(() => _date = picked);
     await _load();
   }
+
+  /// V4.5.2（+51）：导出日期选择——与「查看日期」分开，
+  /// 导出时弹日历选哪天，选中日期只用于本次导出，不改页面当前 [_date]。
+  /// 取消（返回 null）= 不导出。
+  Future<DateTime?> _pickExportDate() =>
+      _pickDateFrom(_date);
+
+  Future<DateTime?> _pickDateFrom(DateTime initial) => showDatePicker(
+        context: context,
+        initialDate: initial,
+        firstDate: DateTime.now().subtract(const Duration(days: 365)),
+        lastDate: DateTime.now().add(const Duration(days: 30)),
+      );
 
   Future<void> _save() async {
     setState(() => _busy = true);
@@ -93,11 +101,13 @@ class _DailyReportPageState extends State<DailyReportPage> {
   }
 
   Future<void> _exportMarkdown() async {
+    final exportDate = await _pickExportDate();
+    if (exportDate == null || !mounted) return;
     setState(() => _busy = true);
     try {
-      final bytes = await widget.service.buildMarkdown(_date);
+      final bytes = await widget.service.buildMarkdown(exportDate);
       final name =
-          '小本本日报-${DailyReportService.formatDate(_date)}.md';
+          '小本本日报-${DailyReportService.formatDate(exportDate)}.md';
       final saved = await _gateway.saveBytesToDevice(name, bytes);
       if (!mounted) return;
       if (saved != null) {
@@ -116,11 +126,13 @@ class _DailyReportPageState extends State<DailyReportPage> {
   }
 
   Future<void> _exportDocx() async {
+    final exportDate = await _pickExportDate();
+    if (exportDate == null || !mounted) return;
     setState(() => _busy = true);
     try {
-      final bytes = await widget.service.buildDocx(_date);
+      final bytes = await widget.service.buildDocx(exportDate);
       final name =
-          '小本本日报-${DailyReportService.formatDate(_date)}.docx';
+          '小本本日报-${DailyReportService.formatDate(exportDate)}.docx';
       final saved = await _gateway.saveBytesToDevice(name, bytes);
       if (!mounted) return;
       if (saved != null) {

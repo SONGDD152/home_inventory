@@ -132,43 +132,47 @@ class DailyReportService {
     buffer.writeln('# 小本本日报 · $key');
     buffer.writeln();
 
+    // V4.5.2（+51 PM 拍板）：正文统一「中文编号六段式」——
+    // 一、未完成 / 二、今日进行中 / 三、已完成 / 四、明日前瞻 /
+    // 五、仓储动态 / 六、账目快照；段标题带「：」，条目无 `- ` 前缀。
+    // 页面顶部「日期：yyyy-MM-dd」由 UI 单独渲染，不进正文。
     // ① 催办四区——与概览日报签同源（共用 _loadAllItems，不另开查询）。
     final sections = await loadFourSections(date);
 
-    // 第一段：今日待办未完成（标题保留 `## 未完成` 字面，兼容旧导出断言）。
-    buffer.writeln('## 未完成 · 今日待办未完成');
+    // 第一段：今日待办未完成。
+    buffer.writeln('一、未完成 · 今日待办未完成：');
     if (sections.pending.isEmpty) {
-      buffer.writeln('- 今日没有待办未完成的条目');
+      buffer.writeln('今日没有待办未完成的条目');
     } else {
       for (final item in sections.pending) {
         // 标红标记：Markdown 无颜色语法，用 `!!` 前缀；
-        // .docx 走 OOXML 真红色（见 buildDocx）。
-        buffer.writeln('!!- [ ] ${item.entry.title}'
+        // .docx 走 OOXML 真红色（见 buildDocx）。+51 去 `- [ ]` 前缀。
+        buffer.writeln('!!${item.entry.title}'
             '${item.summary.isEmpty ? '' : '｜${item.summary}'}');
       }
     }
     buffer.writeln();
 
     // 第二段：今日进行中（用户主动标记的中间态）。
-    buffer.writeln('## 今日进行中');
+    buffer.writeln('二、今日进行中：');
     if (sections.inProgress.isEmpty) {
-      buffer.writeln('- 今日没有进行中的条目');
+      buffer.writeln('今日没有进行中的条目');
     } else {
       for (final item in sections.inProgress) {
-        buffer.writeln('- [~] ${item.entry.title}'
+        buffer.writeln('${item.entry.title}'
             '${item.summary.isEmpty ? '' : '｜${item.summary}'}');
       }
     }
     buffer.writeln();
 
-    // 第三段：今日完成（标题含「已完成」字面，兼容旧断言）。
-    buffer.writeln('## 已完成 · 今日完成');
+    // 第三段：今日完成。
+    buffer.writeln('三、已完成 · 今日完成：');
     if (sections.done.isEmpty) {
-      buffer.writeln('- 今日没有已完成的条目');
+      buffer.writeln('今日没有已完成的条目');
     } else {
       for (final item in sections.done) {
         final time = formatTime(item.doneAt);
-        buffer.writeln('- [x] ${item.entry.title}'
+        buffer.writeln('${item.entry.title}'
             '${time.isEmpty ? '' : '（处理于 $time）'}'
             '${item.summary.isEmpty ? '' : '｜${item.summary}'}');
       }
@@ -176,29 +180,20 @@ class DailyReportService {
     buffer.writeln();
 
     // 第四段：明日前瞻（严格明天一天、只读，导出标注「明日待办」）。
-    buffer.writeln('## 明日前瞻 · 明日待办（只读）');
+    buffer.writeln('四、明日前瞻 · 明日待办（只读）：');
     if (sections.tomorrow.isEmpty) {
-      buffer.writeln('- 明天没有待办条目');
+      buffer.writeln('明天没有待办条目');
     } else {
       for (final item in sections.tomorrow) {
-        buffer.writeln('- [ ] ${item.entry.title}'
+        buffer.writeln('${item.entry.title}'
             '${item.summary.isEmpty ? '' : '｜${item.summary}'}');
       }
     }
     buffer.writeln();
 
-    // ②′ 知识系统段（+37，PM 拍板：单份跨域日报；有则显示、无则不出现）。
-    final knowledgeLines = await _knowledgeSectionLines(date);
-    if (knowledgeLines.isNotEmpty) {
-      buffer.writeln('## 今日学习');
-      for (final line in knowledgeLines) {
-        buffer.writeln(line);
-      }
-      buffer.writeln();
-    }
-
     // ② 当日仓储动态
-    buffer.writeln('## 仓储动态');    final dayStart = DateTime(date.year, date.month, date.day);
+    buffer.writeln('五、仓储动态：');
+    final dayStart = DateTime(date.year, date.month, date.day);
     final dayEnd = dayStart.add(const Duration(days: 1));
     final startMs = dayStart.millisecondsSinceEpoch;
     final endMs = dayEnd.millisecondsSinceEpoch;
@@ -220,20 +215,31 @@ class DailyReportService {
       }
     }
     if (dynamics.isEmpty) {
-      buffer.writeln('- 今日没有仓储变动');
+      buffer.writeln('今日没有仓储变动');
     } else {
       for (final line in dynamics) {
-        buffer.writeln(line);
+        buffer.writeln(line.replaceFirst(RegExp(r'^- '), ''));
       }
     }
     buffer.writeln();
 
     // ③ 概览数字快照（两域）
-    buffer.writeln('## 账目快照');
+    buffer.writeln('六、账目快照：');
     for (final snapshot in await readSnapshots()) {
-      buffer.writeln('- ${snapshot.domain.label}：在库 ${snapshot.stock}｜在借 ${snapshot.lent}'
+      buffer.writeln('${snapshot.domain.label}：在库 ${snapshot.stock}｜在借 ${snapshot.lent}'
           '｜废弃未恢复 ${snapshot.discardedPending}｜总拥有 ${snapshot.totalOwned}'
           '｜${snapshot.isBalanced ? '账平' : '账不平'}');
+    }
+
+    // ②′ 知识系统段（+37 PM 拍板 + +51 排版）：单份跨域日报、有则显示无则不出现。
+    // 拍板六段之后作「七、」，有知识条目才追加，不挤占截图六段编号。
+    final knowledgeLines = await _knowledgeSectionLines(date);
+    if (knowledgeLines.isNotEmpty) {
+      buffer.writeln();
+      buffer.writeln('七、今日学习：');
+      for (final line in knowledgeLines) {
+        buffer.writeln(line.replaceFirst(RegExp(r'^- '), ''));
+      }
     }
 
     return buffer.toString();
@@ -401,15 +407,17 @@ class DailyReportService {
     final key = formatDate(date);
     final sections = await loadFourSections(date);
 
+    // V4.5.2（+51）：与 buildContent 同一套「中文编号六段式」——
+    // 一~六 顺序、段标题带「：」、条目无前缀；未完成仍走 OOXML 真标红。
     final lines = <DocxLine>[];
     // 第一段：今日待办未完成（标红）。
-    lines.add(const DocxLine('未完成 · 今日待办未完成'));
+    lines.add(const DocxLine('一、未完成 · 今日待办未完成：'));
     if (sections.pending.isEmpty) {
-      lines.add(const DocxLine('· 今日没有待办未完成的条目'));
+      lines.add(const DocxLine('今日没有待办未完成的条目'));
     } else {
       for (final item in sections.pending) {
         lines.add(DocxLine(
-          '□ ${item.entry.title}'
+          '${item.entry.title}'
           '${item.summary.isEmpty ? '' : '｜${item.summary}'}',
           red: true,
         ));
@@ -418,25 +426,25 @@ class DailyReportService {
     lines.add(const DocxLine(''));
 
     // 第二段：今日进行中。
-    lines.add(const DocxLine('今日进行中'));
+    lines.add(const DocxLine('二、今日进行中：'));
     if (sections.inProgress.isEmpty) {
-      lines.add(const DocxLine('· 今日没有进行中的条目'));
+      lines.add(const DocxLine('今日没有进行中的条目'));
     } else {
       for (final item in sections.inProgress) {
-        lines.add(DocxLine('◐ ${item.entry.title}'
+        lines.add(DocxLine('${item.entry.title}'
             '${item.summary.isEmpty ? '' : '｜${item.summary}'}'));
       }
     }
     lines.add(const DocxLine(''));
 
     // 第三段：今日完成。
-    lines.add(const DocxLine('已完成 · 今日完成'));
+    lines.add(const DocxLine('三、已完成 · 今日完成：'));
     if (sections.done.isEmpty) {
-      lines.add(const DocxLine('· 今日没有已完成的条目'));
+      lines.add(const DocxLine('今日没有已完成的条目'));
     } else {
       for (final item in sections.done) {
         final time = formatTime(item.doneAt);
-        lines.add(DocxLine('■ ${item.entry.title}'
+        lines.add(DocxLine('${item.entry.title}'
             '${time.isEmpty ? '' : '（处理于 $time）'}'
             '${item.summary.isEmpty ? '' : '｜${item.summary}'}'));
       }
@@ -444,50 +452,36 @@ class DailyReportService {
     lines.add(const DocxLine(''));
 
     // 第四段：明日前瞻（只读）。
-    lines.add(const DocxLine('明日前瞻 · 明日待办（只读）'));
+    lines.add(const DocxLine('四、明日前瞻 · 明日待办（只读）：'));
     if (sections.tomorrow.isEmpty) {
-      lines.add(const DocxLine('· 明天没有待办条目'));
+      lines.add(const DocxLine('明天没有待办条目'));
     } else {
       for (final item in sections.tomorrow) {
-        lines.add(DocxLine('□ ${item.entry.title}'
+        lines.add(DocxLine('${item.entry.title}'
             '${item.summary.isEmpty ? '' : '｜${item.summary}'}'));
       }
     }
     lines.add(const DocxLine(''));
 
-    // 知识系统段（+37）：有则显示、无则不出现。
-    final knowledgeLines = await _knowledgeSectionLines(date);
-    if (knowledgeLines.isNotEmpty) {
-      lines.add(const DocxLine('今日学习'));
-      for (final line in knowledgeLines) {
-        lines.add(DocxLine(line.replaceFirst(RegExp(r'^-\s+'), '· ')));
-      }
-      lines.add(const DocxLine(''));
-    }
-
-    // 仓储动态
+    // 第五段：仓储动态（从 buildContent 正文取行，同源自带『五、』标题不重复）。
     final content = await buildContent(date);
     final dynamics = <String>[];
-    final inDynamics = content.contains('## 仓储动态');
+    final inDynamics = content.contains('五、仓储动态：');
     if (inDynamics) {
-      final start = content.indexOf('## 仓储动态');
-      final end = content.indexOf('## 账目快照');
+      final start = content.indexOf('五、仓储动态：');
+      final end = content.indexOf('六、账目快照：');
       if (end > start) {
         final block = content.substring(start, end);
         for (final raw in block.split('\n')) {
           final t = raw.trim();
-          if (t.isEmpty ||
-              t.startsWith('#') ||
-              t.startsWith('!!-')) {
-            continue;
-          }
-          dynamics.add(t.replaceFirst(RegExp(r'^-\s+'), '· '));
+          if (t.isEmpty || t.startsWith('五、')) continue;
+          dynamics.add(t);
         }
       }
     }
-    lines.add(const DocxLine('仓储动态'));
+    lines.add(const DocxLine('五、仓储动态：'));
     if (dynamics.isEmpty) {
-      lines.add(const DocxLine('· 今日没有仓储变动'));
+      lines.add(const DocxLine('今日没有仓储变动'));
     } else {
       for (final d in dynamics) {
         lines.add(DocxLine(d));
@@ -495,12 +489,22 @@ class DailyReportService {
     }
     lines.add(const DocxLine(''));
 
-    // 账目快照
-    lines.add(const DocxLine('账目快照'));
+    // 第六段：账目快照。
+    lines.add(const DocxLine('六、账目快照：'));
     for (final snapshot in await readSnapshots()) {
-      lines.add(DocxLine('· ${snapshot.domain.label}：在库 ${snapshot.stock}｜在借 ${snapshot.lent}'
+      lines.add(DocxLine('${snapshot.domain.label}：在库 ${snapshot.stock}｜在借 ${snapshot.lent}'
           '｜废弃未恢复 ${snapshot.discardedPending}｜总拥有 ${snapshot.totalOwned}'
           '｜${snapshot.isBalanced ? '账平' : '账不平'}'));
+    }
+
+    // 第七段（有则显示）：今日学习。
+    final knowledgeLines = await _knowledgeSectionLines(date);
+    if (knowledgeLines.isNotEmpty) {
+      lines.add(const DocxLine(''));
+      lines.add(const DocxLine('七、今日学习：'));
+      for (final line in knowledgeLines) {
+        lines.add(DocxLine(line.replaceFirst(RegExp(r'^- '), '')));
+      }
     }
 
     return DocxWriter.buildLines(

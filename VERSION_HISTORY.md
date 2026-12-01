@@ -1399,3 +1399,13 @@ APK 存名 `home-inventory-v414.apk`，直链带 sharecode；二维码 516×516 
 - aapt2 实测：versionCode=50 versionName=4.5.1；58,936,724 字节（56.2MB）；sha256 `c0129bad3f6fc0d8bfe5ec434edc06f3530d471b120de72fb8aa62a45d0b8820`；签名 c1647f33… 不变，可覆盖安装。
 - 部署：v446 APK 归档（直链五版 v447~v451，281M）→ 一次部署成功；线上页面五要素核验全中 + APK 直链下载 sha/字节数逐字一致；二维码 516×516 + zxingcpp 解码校验一致。
 - **真机签=PM，AI 不代签**：+50 待 PM 验收（有上衣+下衣没鞋→出套并标⚠缺鞋子；套装+鞋出套；只有单件→提示没有可匹配），续验收 +49/+48/+47/+46/+45/+44。
+
+## V4.5.2（+51）· 日报格式与周期总结版（2026-12-01 上午上线）
+
+- 需求链（PM 连续反馈，一次并入 +51）：①日报导出时可选日期（点导出弹日历，不改页面当前日期）；②数据概况「季节分布」长文本溢出屏幕；③衣橱物品页预览太小（4 行筛选 chips + 换季卡吃掉 65% 屏、缩略图仅 48）；④全系统筛查同款隐患（床品筛选常驻、餐饮餐次卡标题裸长文本）；⑤「收在哪里」改一级/二级联动下拉、新建位置只在位置页签；⑥衣服加内衣两件+袜子+内搭两件、推荐六件套+按需勾选（内搭/配饰勾了才推）；⑦日报正文改 PM 拍板格式（中文编号六段式，页面/md/docx 同源）；⑧新增周报/月报/年报（日报页四周期切换+实时汇总）。均按铁律升号发版，不做同号热修。
+- versionCode=51 / versionName=4.5.2；commit fbdc365（首批 9 项，17 文件 +815/-274）+ 24eeab0（周期汇总，5 文件 +506/-42）；六库版本全不动（home/work v14 · knowledge v16 · wardrobe v1 · bedding v2 · dining v2），纯 UI/报表/推荐口径改动，无迁移。
+- 实现要点：`daily_report_page.dart` 导出前 `_pickExportDate` 弹日历（取消不导）、顶部四周期 chip（日报/周报/月报/年报），保存 key 带周期前缀不覆盖日报，文件名 `_fileName` 带周期戳；`daily_report_service.dart` 正文改中文编号六段式（一、未完成／二、今日进行中／三、已完成／四、明日前瞻／五、仓储动态／六、账目快照），知识段有则显示列第七，新增 `ReportPeriod` 枚举 + `periodBounds` 边界（周=周一日起7天、月=自然月、年=自然年）+ `buildPeriodContent` 周期汇总 + `dynamicsInRange` 仓储动态区间共享 + 导出 md/docx 带 period 参数（日报默认行为不变）；`data_overview_page.dart` `_row` 值区 Expanded 换行；`wardrobe_page.dart` 筛选默认折叠、缩略图 48→72、位置一级/二级联动下拉（二级只列 parent_id=一级）、新建位置只在位置页签；`bedding_page.dart` 同款筛选折叠；`dining_pages.dart` 餐次卡标题 Expanded；`wardrobe_catalog.dart` 加 top_underwear/bottom_underwear/socks/top_inner/bottom_inner 五个子类、六件套推荐、缺项汇总提示、`includeInner`/`includeAccessories` 可选开关。
+- 测试：新增 v73 十四条（布局导出/溢出/位置联动/六件套源码锁）+ v74 六条（周期边界/汇总/切换/导出源码锁）；改写 v51/v53/v58/v65/v66/v72/v42 旧断言保行数一条未删；版号锁四处 +51。**全量 895/895 全绿**（4 组：458+194+117+126），analyze 0 error / 0 warning（17 条 info 基线噪声）。
+- aapt2 实测：versionCode=51 versionName=4.5.2；58,953,160 字节（56.2MB）；sha256 `f011eced71af3fdb715a44db0015de65ed74c4b0f05a6d1655e8dbc4d29e0fd0`；签名 c1647f33… 不变，可覆盖安装。
+- 部署：v451 旧页备份 index-v451-backup.html、新 APK home-inventory-v452.apk 入站；线上页面五要素核验全中 + APK 直链下载 sha 逐字一致、字节数一致；二维码 516×516 + zxingcpp 解码校验一致；版本链 →51(V4.5.2)。
+- **真机签=PM，AI 不代签**：+51 待 PM 验收八条（日报导出选日期/中文六段式/周月季年切换、长文本不溢出、衣橱床品筛选折叠+大图、位置两级联动、内衣袜子内搭+六件套按需勾选），续验收 +50/+49/+48/+47/+46/+45/+44。

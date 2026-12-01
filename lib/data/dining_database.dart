@@ -37,7 +37,9 @@ class DiningDatabase {
 
   /// dining.db 专用 schema 版本（分域版本号独立演进）。
   /// V4.4.9（+48）：v2 = 位置表（dining_locations）+ 食材/厨具 location_id。
-  static const int version = 2;
+  /// V4.5.4（+53）：v2→v3 给厨具表加 photo_path（菜谱/食材早有列，
+  /// 但五个录入表单只有餐次有照片入口；本版把四个表单补齐）。
+  static const int version = 3;
 
   /// 库文件名（dining 域不入 [InventoryDomain] 枚举、不注册 hub，
   /// 与 wardrobe/bedding 同口径）。
@@ -190,6 +192,7 @@ class DiningDatabase {
     await db.execute('CREATE TABLE IF NOT EXISTS $tableTools ('
         'id INTEGER PRIMARY KEY AUTOINCREMENT, '
         'name TEXT NOT NULL, '
+        'photo_path TEXT, '
         'category TEXT NOT NULL, '
         'location TEXT NOT NULL DEFAULT \'\', '
         'location_id INTEGER, '
@@ -234,6 +237,15 @@ class DiningDatabase {
         if (tableInfo.isNotEmpty && !hasCol) {
           await db.execute('ALTER TABLE $table ADD COLUMN location_id INTEGER');
         }
+      }
+    }
+    // V4.5.4（+53）：v2→v3 厨具照片列（老行 photo_path=NULL，零数据改动)。
+    // 迁移前探表：手造极简 legacy 库可能没有这张表，不硬炸（V3.11 同款）。
+    if (oldVersion < 3) {
+      final tableInfo = await db.rawQuery('PRAGMA table_info($tableTools)');
+      final hasCol = tableInfo.any((c) => c['name'] == 'photo_path');
+      if (tableInfo.isNotEmpty && !hasCol) {
+        await db.execute('ALTER TABLE $tableTools ADD COLUMN photo_path TEXT');
       }
     }
   }
@@ -526,6 +538,7 @@ class DiningDatabase {
   Future<void> updateIngredientMeta(int id, {
     required String name,
     required String category,
+    String? photoPath,
   }) async {
     final db = await open();
     if (name.trim().isEmpty) throw ArgumentError('食材名称不能为空');
@@ -535,6 +548,7 @@ class DiningDatabase {
     await db.update(tableIngredients, <String, Object?>{
       'name': name.trim(),
       'category': category,
+      'photo_path': photoPath,
       'updated_at': DateTime.now().millisecondsSinceEpoch,
     }, where: 'id = ?', whereArgs: <Object?>[id]);
   }
@@ -635,6 +649,7 @@ class DiningDatabase {
     String location = '',
     int? locationId,
     String status = toolClean,
+    String? photoPath,
   }) async {
     final db = await open();
     if (name.trim().isEmpty) throw ArgumentError('厨具名称不能为空');
@@ -645,6 +660,7 @@ class DiningDatabase {
     final now = DateTime.now().millisecondsSinceEpoch;
     return db.insert(tableTools, <String, Object?>{
       'name': name.trim(),
+      'photo_path': photoPath,
       'category': category,
       'location': location.trim(),
       'location_id': locationId,
@@ -663,6 +679,7 @@ class DiningDatabase {
     required String category,
     String location = '',
     int? locationId,
+    String? photoPath,
   }) async {
     final db = await open();
     if (name.trim().isEmpty) throw ArgumentError('厨具名称不能为空');
@@ -671,6 +688,7 @@ class DiningDatabase {
     }
     await db.update(tableTools, <String, Object?>{
       'name': name.trim(),
+      'photo_path': photoPath,
       'category': category,
       'location': location.trim(),
       'location_id': locationId,

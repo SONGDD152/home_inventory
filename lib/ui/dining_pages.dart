@@ -9,6 +9,34 @@ import 'package:path_provider/path_provider.dart';
 import '../data/dining_database.dart';
 import '../domain/dining_catalog.dart';
 
+/// V4.5.4（+53）：餐饮照片采集的单一实现（今日饮食/菜谱/食材/厨具四页共用）。
+/// 图片存应用内档 `dining_photos/`，文件名带毫秒时间戳防撞名；
+/// 选图取消或权限拒绝返回 null（不弹错、不中断录入）。
+Future<String?> _pickDiningPhoto() async {
+  try {
+    final x = await ImagePicker().pickImage(
+        source: ImageSource.gallery, maxWidth: 1200, imageQuality: 80);
+    if (x == null) return null;
+    final docs = await getApplicationDocumentsDirectory();
+    final dir = Directory('${docs.path}/dining_photos');
+    if (!dir.existsSync()) dir.createSync(recursive: true);
+    final name = 'd_${DateTime.now().millisecondsSinceEpoch}.jpg';
+    await File(x.path).copy('${dir.path}/$name');
+    return name;
+  } catch (_) {
+    return null;
+  }
+}
+
+/// 相对文件名 → 应用内档的实际图片（不存在/无路径返回 null）。
+File? _diningPhotoFile(String? relativeName, String? docsPath) {
+  if (relativeName == null || relativeName.isEmpty || docsPath == null) {
+    return null;
+  }
+  final f = File('$docsPath/dining_photos/$relativeName');
+  return f.existsSync() ? f : null;
+}
+
 /// V4.4.5（+44 餐饮模块）：餐饮页集合（左抽屉四签的页内容）。
 ///
 /// 四页：今日饮食（默认首页）/ 菜谱 / 食材库 / 厨具管理。
@@ -59,30 +87,11 @@ class _DiningTodayPageState extends State<DiningTodayPage> {
     }
   }
 
-  File? _photoFile(String? relativeName) {
-    final docs = _docsPath;
-    if (relativeName == null || relativeName.isEmpty || docs == null) {
-      return null;
-    }
-    final f = File('$docs/dining_photos/$relativeName');
-    return f.existsSync() ? f : null;
-  }
+  // V4.5.4（+53）：采集/读取委托给四页共用的单一实现（路径同源）。
+  File? _photoFile(String? relativeName) =>
+      _diningPhotoFile(relativeName, _docsPath);
 
-  Future<String?> _pickPhoto() async {
-    try {
-      final x = await ImagePicker()
-          .pickImage(source: ImageSource.gallery, maxWidth: 1200, imageQuality: 80);
-      if (x == null) return null;
-      final docs = await getApplicationDocumentsDirectory();
-      final dir = Directory('${docs.path}/dining_photos');
-      if (!dir.existsSync()) dir.createSync(recursive: true);
-      final name = 'd_${DateTime.now().millisecondsSinceEpoch}.jpg';
-      await File(x.path).copy('${dir.path}/$name');
-      return name;
-    } catch (_) {
-      return null;
-    }
-  }
+  Future<String?> _pickPhoto() => _pickDiningPhoto();
 
   Future<void> _reload() async {
     final meals =
@@ -639,14 +648,10 @@ class _DiningRecipesPageState extends State<DiningRecipesPage> {
     } catch (_) {}
   }
 
-  File? _photoFile(String? relativeName) {
-    final docs = _docsPath;
-    if (relativeName == null || relativeName.isEmpty || docs == null) {
-      return null;
-    }
-    final f = File('$docs/dining_photos/$relativeName');
-    return f.existsSync() ? f : null;
-  }
+  File? _photoFile(String? relativeName) =>
+      _diningPhotoFile(relativeName, _docsPath);
+
+  Future<String?> _pickPhoto() => _pickDiningPhoto();
 
   Future<void> _reload() async {
     final recipes = await widget.store.recipes();
@@ -867,6 +872,8 @@ class _DiningRecipesPageState extends State<DiningRecipesPage> {
         TextEditingController(text: existing?['cuisine'] as String? ?? '');
     final selectedToolIds = DiningDatabase.decodeToolIds(
         existing?['tool_ids_json'] as String? ?? '').toSet();
+    // V4.5.4（+53）：菜谱照片可加/可换，编辑态预填原文件名。
+    String? pendingPhoto = existing?['photo_path'] as String?;
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -973,6 +980,32 @@ class _DiningRecipesPageState extends State<DiningRecipesPage> {
                       ),
                   ],
                 ),
+                const SizedBox(height: 8),
+                const Text('照片（选填）',
+                    style: TextStyle(fontSize: 13, color: Colors.grey)),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Text(
+                        (pendingPhoto?.isEmpty ?? true)
+                            ? '未添加照片'
+                            : '照片：$pendingPhoto'
+                                '${existing != null ? '（保存后生效）' : ''}',
+                        style: const TextStyle(
+                            fontSize: 12, color: Colors.grey),
+                      ),
+                    ),
+                    TextButton(
+                      key: const Key('dining_recipe_pick_photo'),
+                      onPressed: () async {
+                        final name = await _pickPhoto();
+                        if (name == null) return;
+                        setSheetState(() => pendingPhoto = name);
+                      },
+                      child: Text(existing == null ? '添加照片' : '换照片'),
+                    ),
+                  ],
+                ),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: <Widget>[
@@ -1009,6 +1042,7 @@ class _DiningRecipesPageState extends State<DiningRecipesPage> {
                               minutes: minutes,
                               cuisine: cuisineC.text.trim(),
                               toolIds: selectedToolIds.toList(),
+                              photoPath: pendingPhoto,
                             );
                           } else {
                             await widget.store.updateRecipe(
@@ -1024,6 +1058,7 @@ class _DiningRecipesPageState extends State<DiningRecipesPage> {
                               minutes: minutes,
                               cuisine: cuisineC.text.trim(),
                               toolIds: selectedToolIds.toList(),
+                              photoPath: pendingPhoto,
                             );
                           }
                         } on ArgumentError catch (e) {
@@ -1063,12 +1098,28 @@ class DiningIngredientsPage extends StatefulWidget {
 
 class _DiningIngredientsPageState extends State<DiningIngredientsPage> {
   List<Map<String, Object?>> _items = const <Map<String, Object?>>[];
+  String? _docsPath;
 
   @override
   void initState() {
     super.initState();
+    _ensureDocsPath();
     _reload();
   }
+
+  // V4.5.4（+53）：食材照片（四页共用的单一采集实现）。
+  Future<void> _ensureDocsPath() async {
+    try {
+      final docs = await getApplicationDocumentsDirectory();
+      if (!mounted) return;
+      setState(() => _docsPath = docs.path);
+    } catch (_) {}
+  }
+
+  File? _photoFile(String? relativeName) =>
+      _diningPhotoFile(relativeName, _docsPath);
+
+  Future<String?> _pickPhoto() => _pickDiningPhoto();
 
   Future<void> _reload() async {
     final items = await widget.store.ingredients();
@@ -1116,6 +1167,8 @@ class _DiningIngredientsPageState extends State<DiningIngredientsPage> {
   Widget _ingCard(Map<String, Object?> it, int nowMs) {
     final id = it['id'] as int;
     final status = it['status'] as String;
+    // V4.5.4（+53）：录入的照片在列表直接可见（否则等于没加）。
+    final photo = _photoFile(it['photo_path'] as String?);
     final label = DiningCatalog.ingredientStatusLabel(it, nowMs);
     final isSoon = DiningCatalog.isExpiringSoon(it, nowMs);
     final out = status == DiningDatabase.ingOut;
@@ -1127,6 +1180,12 @@ class _DiningIngredientsPageState extends State<DiningIngredientsPage> {
       key: Key('dining_ingredient_card_$id'),
       margin: const EdgeInsets.symmetric(vertical: 4),
       child: ListTile(
+        leading: photo != null
+            ? ClipRRect(
+                borderRadius: BorderRadius.circular(6),
+                child: Image.file(photo,
+                    width: 48, height: 48, fit: BoxFit.cover))
+            : const Icon(Icons.eco_outlined, size: 28, color: Colors.grey),
         onLongPress: () => _confirmDelete(it),
         onTap: () => _showDetail(it, nowMs),
         title: Text(
@@ -1310,6 +1369,8 @@ class _DiningIngredientsPageState extends State<DiningIngredientsPage> {
             : '');
     String category = existing?['category'] as String? ??
         DiningDatabase.ingredientCategories.first;
+    // V4.5.4（+53）：食材照片可加/可换，编辑态预填原文件名。
+    String? pendingPhoto = existing?['photo_path'] as String?;
     DateTime? pickedExpire;
     Future<void> pickDate(StateSetter setSheetState) async {
       final initial = pickedExpire ?? DateTime.now();
@@ -1462,6 +1523,32 @@ class _DiningIngredientsPageState extends State<DiningIngredientsPage> {
                     ),
                   ],
                 ),
+                const SizedBox(height: 8),
+                const Text('照片（选填）',
+                    style: TextStyle(fontSize: 13, color: Colors.grey)),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Text(
+                        (pendingPhoto?.isEmpty ?? true)
+                            ? '未添加照片'
+                            : '照片：$pendingPhoto'
+                                '${existing != null ? '（保存后生效）' : ''}',
+                        style: const TextStyle(
+                            fontSize: 12, color: Colors.grey),
+                      ),
+                    ),
+                    TextButton(
+                      key: const Key('dining_ing_pick_photo'),
+                      onPressed: () async {
+                        final name = await _pickPhoto();
+                        if (name == null) return;
+                        setSheetState(() => pendingPhoto = name);
+                      },
+                      child: Text(existing == null ? '添加照片' : '换照片'),
+                    ),
+                  ],
+                ),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: <Widget>[
@@ -1496,6 +1583,7 @@ class _DiningIngredientsPageState extends State<DiningIngredientsPage> {
                               expireAt: expire,
                               location: locationSnapshot,
                               locationId: locationId,
+                              photoPath: pendingPhoto,
                             );
                           } else {
                             // 编辑 = 全量更新（含数量+过期日期——加量
@@ -1515,6 +1603,7 @@ class _DiningIngredientsPageState extends State<DiningIngredientsPage> {
                               existing['id'] as int,
                               name: nameC.text,
                               category: category,
+                              photoPath: pendingPhoto,
                             );
                           }
                         } on ArgumentError catch (e) {
@@ -1553,12 +1642,28 @@ class DiningToolsPage extends StatefulWidget {
 
 class _DiningToolsPageState extends State<DiningToolsPage> {
   List<Map<String, Object?>> _tools = const <Map<String, Object?>>[];
+  String? _docsPath;
 
   @override
   void initState() {
     super.initState();
+    _ensureDocsPath();
     _reload();
   }
+
+  // V4.5.4（+53）：厨具照片（四页共用的单一采集实现）。
+  Future<void> _ensureDocsPath() async {
+    try {
+      final docs = await getApplicationDocumentsDirectory();
+      if (!mounted) return;
+      setState(() => _docsPath = docs.path);
+    } catch (_) {}
+  }
+
+  File? _photoFile(String? relativeName) =>
+      _diningPhotoFile(relativeName, _docsPath);
+
+  Future<String?> _pickPhoto() => _pickDiningPhoto();
 
   Future<void> _reload() async {
     final tools = await widget.store.tools();
@@ -1604,10 +1709,18 @@ class _DiningToolsPageState extends State<DiningToolsPage> {
   Widget _toolCard(Map<String, Object?> t) {
     final id = t['id'] as int;
     final status = t['status'] as String;
+    // V4.5.4（+53）：录入的照片在列表直接可见（否则等于没加）。
+    final photo = _photoFile(t['photo_path'] as String?);
     return Card(
       key: Key('dining_tool_card_$id'),
       margin: const EdgeInsets.symmetric(vertical: 4),
       child: ListTile(
+        leading: photo != null
+            ? ClipRRect(
+                borderRadius: BorderRadius.circular(6),
+                child: Image.file(photo,
+                    width: 48, height: 48, fit: BoxFit.cover))
+            : const Icon(Icons.kitchen_outlined, size: 28, color: Colors.grey),
         onLongPress: () => _confirmDelete(t),
         onTap: () => _showDetail(t),
         title: Text('${t['name']}',
@@ -1735,6 +1848,8 @@ class _DiningToolsPageState extends State<DiningToolsPage> {
         TextEditingController(text: existing?['location'] as String? ?? '');
     String category =
         existing?['category'] as String? ?? DiningDatabase.toolCategories.first;
+    // V4.5.4（+53）：厨具照片可加/可换，编辑态预填原文件名。
+    String? pendingPhoto = existing?['photo_path'] as String?;
     // V4.4.9（+48）：位置表选填 chips（legacy 文本零迁移口径同食材）。
     var locations = await widget.store.allLocations();
     int? locationId = (existing?['location_id'] as num?)?.toInt();
@@ -1829,6 +1944,31 @@ class _DiningToolsPageState extends State<DiningToolsPage> {
                   ),
                 ],
               ),
+              const SizedBox(height: 8),
+              const Text('照片（选填）',
+                  style: TextStyle(fontSize: 13, color: Colors.grey)),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      (pendingPhoto?.isEmpty ?? true)
+                          ? '未添加照片'
+                          : '照片：$pendingPhoto'
+                              '${existing != null ? '（保存后生效）' : ''}',
+                      style: const TextStyle(fontSize: 12, color: Colors.grey),
+                    ),
+                  ),
+                  TextButton(
+                    key: const Key('dining_tool_pick_photo'),
+                    onPressed: () async {
+                      final name = await _pickPhoto();
+                      if (name == null) return;
+                      setSheetState(() => pendingPhoto = name);
+                    },
+                    child: Text(existing == null ? '添加照片' : '换照片'),
+                  ),
+                ],
+              ),
               Row(
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: <Widget>[
@@ -1852,6 +1992,7 @@ class _DiningToolsPageState extends State<DiningToolsPage> {
                             category: category,
                             location: locationSnapshot,
                             locationId: locationId,
+                            photoPath: pendingPhoto,
                           );
                         } else {
                           // 编辑不碰状态字段。
@@ -1861,6 +2002,7 @@ class _DiningToolsPageState extends State<DiningToolsPage> {
                             category: category,
                             location: locationSnapshot,
                             locationId: locationId,
+                            photoPath: pendingPhoto,
                           );
                         }
                       } on ArgumentError catch (e) {

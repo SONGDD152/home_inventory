@@ -1500,8 +1500,32 @@ class _WardrobePageState extends State<WardrobePage> {
     );
   }
 
+  /// 位置中文标签（一级柜 → 二级层/格，沿 parent_id 拼路径）。
+  /// V4.5.4（+53）：推荐/搭配里的每件物品都带「收在哪里」，
+  /// 不再让用户看完推荐还得回物品页翻位置。
+  String? _pieceLocationLabel(Map<String, Object?> piece) {
+    final id = (piece['location_id'] as num?)?.toInt();
+    if (id == null) return null;
+    final byId = <int, Map<String, Object?>>{
+      for (final l in _locations) l['id'] as int: l,
+    };
+    final names = <String>[];
+    var cur = byId[id];
+    var depth = 0;
+    while (cur != null && depth < 4) {
+      names.insert(0, '${cur['name']}');
+      final parent = (cur['parent_id'] as num?)?.toInt();
+      if (parent == null) break;
+      cur = byId[parent];
+      depth++;
+    }
+    return names.isEmpty ? null : names.join(' · ');
+  }
+
   /// 单件物品行（+43 返工①）：照片缩略图 + 名称/品类——渲染统一走 [_thumb]。
+  /// +53：补一行「收在：<位置>」，推荐和搭配选物品共用同一渲染器。
   Widget _pieceRow(Map<String, Object?> piece, {double size = 40}) {
+    final location = _pieceLocationLabel(piece);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 2),
       child: Row(
@@ -1509,10 +1533,21 @@ class _WardrobePageState extends State<WardrobePage> {
           _thumb(piece, size: size),
           const SizedBox(width: 8),
           Expanded(
-            child: Text(
-              '${piece['name']}'
-              '（${WardrobeCatalog.displayLabel(piece['category'] as String)}）',
-              style: const TextStyle(fontSize: 13),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  '${piece['name']}'
+                  '（${WardrobeCatalog.displayLabel(piece['category'] as String)}）',
+                  style: const TextStyle(fontSize: 13),
+                ),
+                if (location != null)
+                  Text(
+                    '收在：$location',
+                    key: const Key('wardrobe_piece_location'),
+                    style: const TextStyle(fontSize: 11, color: Colors.grey),
+                  ),
+              ],
             ),
           ),
         ],

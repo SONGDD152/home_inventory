@@ -67,11 +67,11 @@ void main() {
   });
 
   group('V68-餐饮数据层', () {
-    test('① dining.db 首建 v2：五表齐、版本=2（+48 加 dining_locations）', () async {
+    test('① dining.db 首建 v3：五表齐、版本=3（+53 加厨具照片列）', () async {
       final dir = _tmpDir('db');
       final db = _newDiningDb(dir);
       await db.open();
-      expect(DiningDatabase.version, 2);
+      expect(DiningDatabase.version, 3);
       final tables = await (await db.open()).rawQuery(
           "SELECT name FROM sqlite_master WHERE type='table' "
           "AND name LIKE 'dining_%'");

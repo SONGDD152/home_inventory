@@ -1816,7 +1816,15 @@ class _KnowledgePageState extends State<KnowledgePage>
                 _buildTimelineTab(),
                 _buildTreeTab(),
                 if (library != null)
-                  LibraryPage(store: library, knowledgeStore: widget.store),
+                  LibraryPage(
+                    store: library,
+                    knowledgeStore: widget.store,
+                    // +54：关联条目点标题 → 退出详情 → 切知识系统页签并打开条目。
+                    onOpenEntry: (nodeId) {
+                      _tabController.animateTo(1);
+                      _openEntryDetail(nodeId);
+                    },
+                  ),
                 _buildCreativeTab(),
               ],
             ),

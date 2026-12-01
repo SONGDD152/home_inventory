@@ -11,21 +11,23 @@ import '../data/library_database.dart';
 import '../domain/library_catalog.dart';
 import 'text_length_hint.dart';
 
-/// V4.5.4（+53）图书馆页（知识区页签第 3 位）。
+/// V4.5.5（+54）图书馆页（知识区页签第 3 位）。
 ///
-/// PM 完整回执口径：
-/// * 列表页：封面网格 + 状态筛选（全部/想读/在读/读完/弃读）+ 最近更新排序；
-/// * 详情页：封面大图 + 图书信息 + 遍数列表 + 关联条目汇总（正文/批注评论/
-///   回顾三区**默认折叠**，点开才展开，时间戳精确到分钟 `YYYY-MM-DD HH:mm`）；
-/// * 录入页：先存图书信息，再关联知识条目（支持稍后补）；详情页直接切状态
-///   自动触发遍数；「开启第 N 遍」显式顺延；每遍可加备注；
-/// * 快照模式：刷新按引用 ID 重拉正文+批注+回顾覆盖旧快照；源条目删除提示
-///   「源条目已删除，是否移除？」；图书自身字段/遍数不跟刷新同步。
+/// PM 二次改造口径（承接衣橱/仓储同构）：
+/// * 列表页：撤两列网格，改**单列纵向卡片**（左封面 1:1.4 圆角 + 右书名两行/
+///   作者单行/状态胶囊 + 右侧轻箭头），米白底绿点缀，整卡可点进详情；
+/// * 详情页：取消居中 modal，改**全屏 push 页**（返回箭头 + 书名 + 更多菜单），
+///   大封面可点放大、状态按钮横排不折行、遍数记录、关联条目可跳知识库；
+/// * 搜索/语音命中书名或作者唯一一本 → 回车直接进对应全屏详情（语音=输入法
+///   转文字进同一搜索框，无需改解析器）；
+/// * 录入仍先存图书再关联条目；快照模式/遍数自动算/三区折叠/分钟时间戳
+///   全部沿用 V4.5.4（+53）口径不回退。
 class LibraryPage extends StatefulWidget {
   const LibraryPage({
     super.key,
     required this.store,
     required this.knowledgeStore,
+    this.onOpenEntry,
   });
 
   /// 图书馆读写口（组合根注入，数据层已注入知识快照源）。
@@ -33,6 +35,10 @@ class LibraryPage extends StatefulWidget {
 
   /// 知识库只读口（关联条目候选 + 搜索；不写知识库）。
   final KnowledgeDatabase knowledgeStore;
+
+  /// +54：关联条目点击跳知识库（由 KnowledgePage 注入切页签 + 打开条目）。
+  /// null = 单测形态，点击只 pop 详情不跳。
+  final ValueChanged<int>? onOpenEntry;
 
   @override
   State<LibraryPage> createState() => _LibraryPageState();
@@ -81,12 +87,12 @@ class _LibraryPageState extends State<LibraryPage> {
     return file.existsSync() ? file : null;
   }
 
-  /// 相册选图 → 复制到应用文档目录 library_covers → 存相对文件名
-  /// （与衣橱/床品照片同款口径；封面随备份打包由 PhotoAttachment 负责）。
-  Future<String?> _pickCover() async {
+  /// 相册/拍照选图 → 复制到应用文档目录 library_covers → 存相对文件名
+  /// （与衣橱/床品/餐饮照片同款口径；封面随备份打包由 PhotoAttachment 负责）。
+  Future<String?> _pickCover({ImageSource source = ImageSource.gallery}) async {
     try {
       final x = await ImagePicker().pickImage(
-        source: ImageSource.gallery,
+        source: source,
         maxWidth: 1200,
         imageQuality: 80,
       );
@@ -102,24 +108,87 @@ class _LibraryPageState extends State<LibraryPage> {
     }
   }
 
-  Widget _coverThumb(String? relative, {double size = 72}) {
+  /// 选图入口：拍照 / 相册二选一（纯本地，沿用 image_picker）。
+  Future<void> _chooseCover(void Function(String name) onPicked) async {
+    final source = await showModalBottomSheet<ImageSource>(
+      context: context,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            ListTile(
+              key: const Key('library_cover_camera'),
+              leading: const Icon(Icons.photo_camera),
+              title: const Text('拍照'),
+              onTap: () => Navigator.pop(context, ImageSource.camera),
+            ),
+            ListTile(
+              key: const Key('library_cover_gallery'),
+              leading: const Icon(Icons.photo_library),
+              title: const Text('从相册选'),
+              onTap: () => Navigator.pop(context, ImageSource.gallery),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (source == null) return;
+    final name = await _pickCover(source: source);
+    if (name != null) onPicked(name);
+  }
+
+  /// 封面缩略图：固定比例约 1:1.4，圆角，BoxFit.cover 不拉伸不变形。
+  /// [size] 为宽度，高度按 1.4 倍；[square] = true 时用于录入表单旧口径（1:1）。
+  Widget _coverThumb(String? relative, {double size = 72, bool square = false}) {
+    final w = size;
+    final h = square ? size : size * 1.4;
     final file = _coverFile(relative);
     return ClipRRect(
-      borderRadius: BorderRadius.circular(6),
+      borderRadius: BorderRadius.circular(8),
       child: file != null
-          ? Image.file(file, width: size, height: size, fit: BoxFit.cover)
+          ? Image.file(file, width: w, height: h, fit: BoxFit.cover)
           : Container(
-              width: size,
-              height: size,
-              color: Colors.grey.withAlpha(30),
-              child: Icon(Icons.book_outlined, size: size * 0.5, color: Colors.grey),
+              width: w,
+              height: h,
+              color: Colors.green.withAlpha(16),
+              child: Icon(Icons.book_outlined,
+                  size: w * 0.46, color: Colors.green.shade300),
             ),
     );
+  }
+
+  /// +54：状态胶囊配色——想读橙 / 在读绿 / 读完灰绿 / 弃读灰（绿橙灰口径）。
+  static Color statusColor(String status) {
+    switch (status) {
+      case LibraryCatalog.statusWant:
+        return Colors.orange;
+      case LibraryCatalog.statusReading:
+        return Colors.green;
+      case LibraryCatalog.statusDone:
+        return Colors.teal;
+      case LibraryCatalog.statusDropped:
+        return Colors.grey;
+      default:
+        return Colors.grey;
+    }
+  }
+
+  /// +54：搜索/语音提交时精确命中唯一书名或作者 → 直接进全屏详情。
+  Future<void> _openExactMatch(String value) async {
+    final q = value.trim();
+    if (q.isEmpty) return;
+    final rows = await widget.store.books(keyword: q);
+    final exact = rows.where((b) =>
+        (b['title'] as String?) == q || (b['author'] as String?) == q).toList();
+    if (exact.length == 1 && mounted) {
+      await _openBook(exact.first['id'] as int);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      backgroundColor: const Color(0xFFFBF9F1), // 米白底，绿点缀。
       body: Column(
         children: <Widget>[
           Padding(
@@ -128,6 +197,7 @@ class _LibraryPageState extends State<LibraryPage> {
               key: const Key('library_search'),
               decoration: const InputDecoration(
                 labelText: '搜书名 / 作者',
+                hintText: '输入书名或作者，回车直达详情',
                 prefixIcon: Icon(Icons.search),
                 border: OutlineInputBorder(),
                 isDense: true,
@@ -136,6 +206,7 @@ class _LibraryPageState extends State<LibraryPage> {
                 _keyword = v;
                 _reload();
               },
+              onSubmitted: _openExactMatch,
             ),
           ),
           SizedBox(
@@ -185,21 +256,11 @@ class _LibraryPageState extends State<LibraryPage> {
                           ],
                         ),
                       )
-                    : GridView.builder(
-                        key: const Key('library_grid'),
+                    : ListView.builder(
+                        key: const Key('library_grid'), // 旧 key 保留，语义已改单列。
                         padding: const EdgeInsets.fromLTRB(12, 8, 12, 80),
-                        gridDelegate:
-                            const SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: 2,
-                          crossAxisSpacing: 10,
-                          mainAxisSpacing: 10,
-                          childAspectRatio: 0.78,
-                        ),
                         itemCount: _books.length,
-                        itemBuilder: (context, index) {
-                          final b = _books[index];
-                          return _bookCard(b);
-                        },
+                        itemBuilder: (context, index) => _bookCard(_books[index]),
                       ),
           ),
         ],
@@ -212,58 +273,63 @@ class _LibraryPageState extends State<LibraryPage> {
     );
   }
 
+  /// 单列卡片：左封面 1:1.4 + 右书名/作者/状态胶囊 + 轻箭头，整卡进详情。
   Widget _bookCard(Map<String, Object?> b) {
     final status = b['status'] as String? ?? '';
-    final rating = (b['rating'] as int?) ?? 0;
+    final id = b['id'] as int;
+    final color = statusColor(status);
     return Card(
-      key: Key('library_book_${b['id']}'),
-      clipBehavior: Clip.antiAlias,
+      key: Key('library_book_$id'),
+      margin: const EdgeInsets.symmetric(vertical: 5),
+      elevation: 1,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      color: Colors.white,
       child: InkWell(
-        key: Key('library_book_open_${b['id']}'),
-        onTap: () => _openBook(b['id'] as int),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            Expanded(
-              child: _coverThumb(b['cover_path'] as String?),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Text(b['title'] as String? ?? '',
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontWeight: FontWeight.bold)),
-                  Text(b['author'] as String? ?? '',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 12, color: Colors.grey)),
-                  const SizedBox(height: 4),
-                  Row(
+        key: Key('library_book_open_$id'),
+        borderRadius: BorderRadius.circular(12),
+        onTap: () => _openBook(id),
+        child: Padding(
+          padding: const EdgeInsets.all(10),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              _coverThumb(b['cover_path'] as String?, size: 80),
+              const SizedBox(width: 12),
+              Expanded(
+                child: SizedBox(
+                  height: 112, // 与封面 80×112 对齐。
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
+                      Text(b['title'] as String? ?? '',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              fontSize: 15, fontWeight: FontWeight.bold)),
+                      const SizedBox(height: 4),
+                      Text(b['author'] as String? ?? '',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              fontSize: 12, color: Colors.grey)),
+                      const Spacer(),
                       Container(
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 6, vertical: 2),
+                            horizontal: 8, vertical: 3),
                         decoration: BoxDecoration(
-                          color: Colors.green.withAlpha(30),
-                          borderRadius: BorderRadius.circular(8),
+                          color: color.withAlpha(28),
+                          borderRadius: BorderRadius.circular(10),
                         ),
                         child: Text(LibraryCatalog.statusLabel(status),
-                            style: const TextStyle(fontSize: 11)),
+                            style: TextStyle(fontSize: 11, color: color)),
                       ),
-                      const Spacer(),
-                      if (rating > 0)
-                        Text('★$rating',
-                            style: const TextStyle(
-                                fontSize: 11, color: Colors.amber)),
                     ],
                   ),
-                ],
+                ),
               ),
-            ),
-          ],
+              const Icon(Icons.chevron_right, color: Colors.grey, size: 20),
+            ],
+          ),
         ),
       ),
     );
@@ -303,14 +369,11 @@ class _LibraryPageState extends State<LibraryPage> {
                 const SizedBox(height: 12),
                 GestureDetector(
                   key: const Key('library_cover_pick'),
-                  onTap: () async {
-                    final name = await _pickCover();
-                    if (name != null) setSheet(() => coverPath = name);
-                  },
-                  child: _coverThumb(coverPath, size: 88),
+                  onTap: () => _chooseCover((name) => setSheet(() => coverPath = name)),
+                  child: _coverThumb(coverPath, size: 88, square: true),
                 ),
                 const SizedBox(height: 4),
-                const Text('点封面选图（可选）',
+                const Text('点封面拍照或从相册选（可选）',
                     textAlign: TextAlign.center,
                     style: TextStyle(fontSize: 12, color: Colors.grey)),
                 const SizedBox(height: 12),
@@ -320,7 +383,6 @@ class _LibraryPageState extends State<LibraryPage> {
                   decoration: const InputDecoration(
                       labelText: '书名 *', border: OutlineInputBorder(),
                       isDense: true),
-                  onChanged: (_) => setSheet(() {}),
                 ),
                 const SizedBox(height: 10),
                 TextField(
@@ -329,7 +391,6 @@ class _LibraryPageState extends State<LibraryPage> {
                   decoration: const InputDecoration(
                       labelText: '作者 *', border: OutlineInputBorder(),
                       isDense: true),
-                  onChanged: (_) => setSheet(() {}),
                 ),
                 const SizedBox(height: 10),
                 Wrap(
@@ -436,43 +497,86 @@ class _LibraryPageState extends State<LibraryPage> {
     }
   }
 
-  // ---------- 详情页 ----------
+  /// +54：删除图书（更多菜单入口，二次确认）。
+  Future<void> _deleteBook(int bookId) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('删除这本书？'),
+        content: const Text('删除后进回收站，可在数据管理恢复。'),
+        actions: <Widget>[
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('取消')),
+          FilledButton(
+              key: const Key('library_delete_confirm'),
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('删除')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await widget.store.deleteBook(bookId);
+      await _reload();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(_snack('已删除'));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(_snack('删除失败：$e'));
+    }
+  }
+
+  // ---------- 详情页（+54：全屏 push，非 modal） ----------
 
   Future<void> _openBook(int bookId) async {
-    await showDialog<void>(
-      context: context,
-      builder: (context) => _BookDetailDialog(
+    final book = await widget.store.bookById(bookId);
+    if (!mounted || book == null) return;
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => _BookDetailPage(
         store: widget.store,
         knowledgeStore: widget.knowledgeStore,
         bookId: bookId,
         coverBuilder: _coverThumb,
-        onChanged: () => _reload(),
+        onChanged: _reload,
+        onEdit: (b) => _showBookForm(existing: b),
+        onDelete: _deleteBook,
+        onOpenEntry: widget.onOpenEntry,
       ),
-    );
+    ));
+    if (mounted) await _reload();
   }
 }
 
-/// 图书详情弹窗：封面大图 + 图书信息 + 遍数列表 + 关联条目分区折叠。
-class _BookDetailDialog extends StatefulWidget {
-  const _BookDetailDialog({
+/// +54 图书详情**全屏页**：AppBar 返回 + 书名 + 更多；大封面可点放大；
+/// 状态按钮横排不折行；遍数记录；关联条目（刷新/解绑/跳知识库）；
+/// 底部返回 + 记笔记 + 更新进度。背景不漏列表（MaterialPageRoute 全屏）。
+class _BookDetailPage extends StatefulWidget {
+  const _BookDetailPage({
     required this.store,
     required this.knowledgeStore,
     required this.bookId,
     required this.coverBuilder,
     required this.onChanged,
+    required this.onEdit,
+    required this.onDelete,
+    this.onOpenEntry,
   });
 
   final LibraryDatabase store;
   final KnowledgeDatabase knowledgeStore;
   final int bookId;
-  final Widget Function(String? relative, {double size}) coverBuilder;
+  final Widget Function(String? relative, {double size, bool square}) coverBuilder;
   final Future<void> Function() onChanged;
+  final Future<void> Function(Map<String, Object?> book) onEdit;
+  final Future<void> Function(int bookId) onDelete;
+  final ValueChanged<int>? onOpenEntry;
 
   @override
-  State<_BookDetailDialog> createState() => _BookDetailDialogState();
+  State<_BookDetailPage> createState() => _BookDetailPageState();
 }
 
-class _BookDetailDialogState extends State<_BookDetailDialog> {
+class _BookDetailPageState extends State<_BookDetailPage> {
   Map<String, Object?>? _book;
   List<Map<String, Object?>> _rounds = const <Map<String, Object?>>[];
   List<Map<String, Object?>> _refs = const <Map<String, Object?>>[];
@@ -541,8 +645,6 @@ class _BookDetailDialogState extends State<_BookDetailDialog> {
         }
         await _load();
       }
-    } else if (!mounted) {
-      return;
     } else {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text('刷新完成：${result['synced'] ?? 0} 条已更新'),
@@ -550,7 +652,7 @@ class _BookDetailDialogState extends State<_BookDetailDialog> {
     }
   }
 
-  /// 关联知识条目：搜索候选 → 选中 → 保存引用 ID（快照随后拉）。
+  /// 关联条目：搜索候选 → 选中 → 保存引用 ID（快照随后拉）。
   Future<void> _linkEntry() async {
     final picked = await showDialog<int>(
       context: context,
@@ -561,113 +663,281 @@ class _BookDetailDialogState extends State<_BookDetailDialog> {
     await _load();
   }
 
+  /// 更多菜单删除：二次确认 → 删后进回收站 → 退出全屏详情。
+  Future<void> _confirmDelete() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('删除这本书？'),
+        content: const Text('删除后进回收站，可在数据管理恢复。'),
+        actions: <Widget>[
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('取消')),
+          FilledButton(
+              key: const Key('library_delete_confirm'),
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('删除')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await widget.onDelete(widget.bookId);
+    if (!mounted) return;
+    Navigator.of(context).pop();
+  }
+
+  /// 点关联条目 → 退出全屏详情 → 回调 KnowledgePage 跳知识系统页签并打开条目。
+  Future<void> _openKnowledgeEntry(int nodeId) async {
+    Navigator.of(context).pop();
+    widget.onOpenEntry?.call(nodeId);
+  }
+
+  /// 大封面点开放大。
+  void _zoomCover(String? relative) {
+    showDialog<void>(
+      context: context,
+      builder: (context) => Dialog(
+        backgroundColor: Colors.transparent,
+        child: Center(
+          child: widget.coverBuilder(relative, size: 260, square: true),
+        ),
+      ),
+    );
+  }
+
+  /// 底部「记笔记」：编辑读后感（独立字段，不写知识库）。
+  Future<void> _editReflection() async {
+    final book = _book;
+    if (book == null) return;
+    final ctrl = TextEditingController(text: book['reflection'] as String? ?? '');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('记笔记 · 读后感'),
+        content: TextField(
+          controller: ctrl,
+          maxLines: 6,
+          decoration: const InputDecoration(
+              labelText: '读后感（独立字段）', border: OutlineInputBorder()),
+        ),
+        actions: <Widget>[
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('取消')),
+          FilledButton(
+              key: const Key('library_reflection_save'),
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('保存')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await widget.store.updateBook(widget.bookId,
+        reflection: ctrl.text.trim().isEmpty ? null : ctrl.text.trim());
+    await _load();
+    await widget.onChanged();
+  }
+
   @override
   Widget build(BuildContext context) {
     final book = _book;
-    return AlertDialog(
-      key: const Key('library_detail_dialog'),
-      title: Text(book?['title'] as String? ?? '图书详情'),
-      content: SizedBox(
-        width: double.maxFinite,
-        child: _loading || book == null
-            ? const Center(child: CircularProgressIndicator())
-            : SingleChildScrollView(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Center(child: widget.coverBuilder(book['cover_path'] as String?, size: 120)),
-                    const SizedBox(height: 8),
-                    Text('${book['author'] as String? ?? ''}'
-                        '${book['shelf_location'] == null ? '' : ' · ${book['shelf_location']}'}',
-                        style: const TextStyle(color: Colors.grey)),
-                    if (((book['rating'] as int?) ?? 0) > 0)
-                      Text('评分：${'★' * (book['rating'] as int)}',
-                          style: const TextStyle(color: Colors.amber)),
-                    const SizedBox(height: 10),
-                    // 状态操作（详情页直接切，自动触发遍数）。
-                    Wrap(
-                      spacing: 6,
-                      children: <Widget>[
-                        for (final s in LibraryCatalog.statuses)
-                          ChoiceChip(
-                            key: Key('library_detail_status_$s'),
-                            label: Text(LibraryCatalog.statusLabel(s)),
-                            selected: book['status'] == s,
-                            onSelected: (_) => _setStatus(s),
+    final title = book?['title'] as String? ?? '图书详情';
+    final status = book?['status'] as String? ?? '';
+    return Scaffold(
+      key: const Key('library_detail_dialog'), // 旧 key 保留，语义改全屏页。
+      backgroundColor: const Color(0xFFFBF9F1),
+      appBar: AppBar(
+        title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+        leading: IconButton(
+          key: const Key('library_detail_back'),
+          icon: const Icon(Icons.arrow_back),
+          tooltip: '返回',
+          onPressed: () => Navigator.of(context).pop(),
+        ),
+        actions: <Widget>[
+          PopupMenuButton<String>(
+            key: const Key('library_detail_more'),
+            onSelected: (value) async {
+              if (value == 'edit' && book != null) {
+                await widget.onEdit(book);
+                await _load();
+              } else if (value == 'delete') {
+                await _confirmDelete();
+              }
+            },
+            itemBuilder: (context) => const <PopupMenuEntry<String>>[
+              PopupMenuItem<String>(value: 'edit', child: Text('编辑图书')),
+              PopupMenuItem<String>(value: 'delete', child: Text('删除图书')),
+            ],
+          ),
+        ],
+      ),
+      body: _loading || book == null
+          ? const Center(child: CircularProgressIndicator())
+          : SingleChildScrollView(
+              key: const Key('library_detail_scroll'),
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  // 大封面居中（屏宽 40~50%），可点放大。
+                  Center(
+                    child: GestureDetector(
+                      key: const Key('library_cover_zoom'),
+                      onTap: () => _zoomCover(book['cover_path'] as String?),
+                      child: widget.coverBuilder(book['cover_path'] as String?, size: 160),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    '${book['author'] as String? ?? ''}'
+                    '${book['shelf_location'] == null ? '' : ' · ${book['shelf_location']}'}',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Colors.grey, fontSize: 13),
+                  ),
+                  if (((book['rating'] as int?) ?? 0) > 0)
+                    Text('评分：${'★' * (book['rating'] as int)}',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: Colors.amber)),
+                  const SizedBox(height: 14),
+                  // 状态按钮组：横排不折行，点击即切并留痕。
+                  Row(
+                    children: <Widget>[
+                      for (final s in LibraryCatalog.statuses)
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 2),
+                            child: _statusButton(s, selected: status == s),
                           ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    // 遍数列表（每遍可加备注）。
-                    Row(
-                      children: <Widget>[
-                        const Text('遍数记录',
-                            style: TextStyle(fontWeight: FontWeight.bold)),
-                        const Spacer(),
-                        TextButton.icon(
-                          key: const Key('library_next_round'),
-                          icon: const Icon(Icons.replay, size: 16),
-                          label: const Text('开启第 N 遍'),
-                          onPressed: _startNextRound,
                         ),
-                      ],
-                    ),
-                    for (final r in _rounds)
-                      _RoundRow(
-                        row: r,
-                        onNote: (note) async {
-                          await widget.store.updateReadingNote(r['id'] as int, note);
-                          await _load();
-                        },
-                      ),
-                    if (_rounds.isEmpty)
-                      const Text('暂无遍数记录（改「在读」自动生成第 1 遍）',
-                          style: TextStyle(fontSize: 12, color: Colors.grey)),
-                    const Divider(height: 20),
-                    // 读后感（独立字段，不写入知识库）。
-                    if ((book['reflection'] as String? ?? '').isNotEmpty) ...<Widget>[
-                      const Text('读后感',
-                          style: TextStyle(fontWeight: FontWeight.bold)),
-                      const SizedBox(height: 4),
-                      Text(book['reflection'] as String),
-                      const SizedBox(height: 12),
                     ],
-                    // 关联条目汇总。
-                    Row(
-                      children: <Widget>[
-                        const Text('关联知识条目',
-                            style: TextStyle(fontWeight: FontWeight.bold)),
-                        const Spacer(),
-                        IconButton(
-                          key: const Key('library_refresh'),
-                          icon: const Icon(Icons.refresh, size: 18),
-                          tooltip: '刷新快照',
-                          onPressed: _refreshAll,
-                        ),
-                        IconButton(
-                          key: const Key('library_link_entry'),
-                          icon: const Icon(Icons.add_link, size: 18),
-                          tooltip: '关联条目',
-                          onPressed: _linkEntry,
-                        ),
-                      ],
+                  ),
+                  const SizedBox(height: 16),
+                  // 遍数记录。
+                  Row(
+                    children: <Widget>[
+                      const Text('遍数记录',
+                          style: TextStyle(fontWeight: FontWeight.bold)),
+                      const Spacer(),
+                      TextButton.icon(
+                        key: const Key('library_next_round'),
+                        icon: const Icon(Icons.replay, size: 16),
+                        label: const Text('开启第 N 遍'),
+                        onPressed: _startNextRound,
+                      ),
+                    ],
+                  ),
+                  for (final r in _rounds)
+                    _RoundRow(
+                      row: r,
+                      onNote: (note) async {
+                        await widget.store.updateReadingNote(r['id'] as int, note);
+                        await _load();
+                      },
                     ),
-                    for (final ref in _refs)
-                      _EntrySnapshotCard(ref: ref, store: widget.store, onRemoved: _load),
-                    if (_refs.isEmpty)
-                      const Text('暂无关联条目，点右上角 🔗 添加',
-                          style: TextStyle(fontSize: 12, color: Colors.grey)),
+                  if (_rounds.isEmpty)
+                    const Text('暂无遍数记录（改「在读」自动生成第 1 遍）',
+                        style: TextStyle(fontSize: 12, color: Colors.grey)),
+                  const Divider(height: 20),
+                  if ((book['reflection'] as String? ?? '').isNotEmpty) ...<Widget>[
+                    const Text('读后感',
+                        style: TextStyle(fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 4),
+                    Text(book['reflection'] as String),
+                    const SizedBox(height: 12),
                   ],
+                  // 关联条目汇总。
+                  Row(
+                    children: <Widget>[
+                      const Text('关联知识条目',
+                          style: TextStyle(fontWeight: FontWeight.bold)),
+                      const Spacer(),
+                      IconButton(
+                        key: const Key('library_refresh'),
+                        icon: const Icon(Icons.refresh, size: 18),
+                        tooltip: '刷新快照',
+                        onPressed: _refreshAll,
+                      ),
+                      IconButton(
+                        key: const Key('library_link_entry'),
+                        icon: const Icon(Icons.add_link, size: 18),
+                        tooltip: '关联条目',
+                        onPressed: _linkEntry,
+                      ),
+                    ],
+                  ),
+                  for (final ref in _refs)
+                    _EntrySnapshotCard(
+                      ref: ref,
+                      store: widget.store,
+                      onRemoved: _load,
+                      onOpen: (nodeId) => _openKnowledgeEntry(nodeId),
+                    ),
+                  if (_refs.isEmpty)
+                    const Text('暂无关联条目，点右上角 🔗 添加',
+                        style: TextStyle(fontSize: 12, color: Colors.grey)),
+                ],
+              ),
+            ),
+      bottomNavigationBar: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
+          child: Row(
+            children: <Widget>[
+              Expanded(
+                child: OutlinedButton.icon(
+                  key: const Key('library_detail_bottom_back'),
+                  icon: const Icon(Icons.arrow_back, size: 16),
+                  label: const Text('返回'),
+                  onPressed: () => Navigator.of(context).pop(),
                 ),
               ),
-      ),
-      actions: <Widget>[
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('关闭'),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  key: const Key('library_note'),
+                  icon: const Icon(Icons.note_add, size: 16),
+                  label: const Text('记笔记'),
+                  onPressed: _editReflection,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: FilledButton.icon(
+                  key: const Key('library_progress'),
+                  icon: const Icon(Icons.flag, size: 16),
+                  label: const Text('更新进度'),
+                  onPressed: _startNextRound,
+                ),
+              ),
+            ],
+          ),
         ),
-      ],
+      ),
+    );
+  }
+
+  Widget _statusButton(String status, {required bool selected}) {
+    final color = _LibraryPageState.statusColor(status);
+    return InkWell(
+      key: Key('library_detail_status_$status'),
+      borderRadius: BorderRadius.circular(8),
+      onTap: () => _setStatus(status),
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        decoration: BoxDecoration(
+          color: selected ? color : Colors.white,
+          border: Border.all(color: color, width: 1),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Text(
+          LibraryCatalog.statusLabel(status),
+          textAlign: TextAlign.center,
+          style: TextStyle(
+              fontSize: 12, color: selected ? Colors.white : color),
+        ),
+      ),
     );
   }
 }
@@ -734,11 +1004,13 @@ class _EntrySnapshotCard extends StatefulWidget {
     required this.ref,
     required this.store,
     required this.onRemoved,
+    required this.onOpen,
   });
 
   final Map<String, Object?> ref;
   final LibraryDatabase store;
   final Future<void> Function() onRemoved;
+  final ValueChanged<int> onOpen;
 
   @override
   State<_EntrySnapshotCard> createState() => _EntrySnapshotCardState();
@@ -758,6 +1030,7 @@ class _EntrySnapshotCardState extends State<_EntrySnapshotCard> {
     final annotations = LibraryDatabase.decodeRows(ref['annotations_json'] as String?);
     final reviews = LibraryDatabase.decodeRows(ref['reviews_json'] as String?);
     final core = body?['core_summary'] as String? ?? '';
+    final nodeId = ref['node_id'] as int?;
 
     return Card(
       key: Key('library_entry_${ref['id']}'),
@@ -770,11 +1043,17 @@ class _EntrySnapshotCardState extends State<_EntrySnapshotCard> {
             Row(
               children: <Widget>[
                 Expanded(
-                  child: Text(
-                    missing
-                        ? '关联内容已删除'
-                        : (ref['title_snapshot'] as String? ?? '（未同步）'),
-                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  child: InkWell(
+                    key: Key('library_entry_open_${ref['id']}'),
+                    onTap: missing || nodeId == null
+                        ? null
+                        : () => widget.onOpen(nodeId),
+                    child: Text(
+                      missing
+                          ? '关联内容已删除'
+                          : (ref['title_snapshot'] as String? ?? '（未同步）'),
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
                   ),
                 ),
                 IconButton(
@@ -789,7 +1068,8 @@ class _EntrySnapshotCardState extends State<_EntrySnapshotCard> {
               ],
             ),
             Text(
-              '最后同步 ${synced == null ? '—' : LibraryCatalog.formatMinute(synced)}',
+              '最后同步 ${synced == null ? '—' : LibraryCatalog.formatMinute(synced)}'
+              '${missing || nodeId == null ? '' : ' · 点标题跳知识库'}',
               style: const TextStyle(fontSize: 11, color: Colors.grey),
             ),
             if (!missing) ...<Widget>[

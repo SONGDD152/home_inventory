@@ -37,9 +37,9 @@ void main() {
     expect(offenders, isEmpty, reason: 'D2 拍板：全改「小本本」，一处不残留');
   });
 
-  test('源码级锁④：版号 4.5.4+53（V4.5.4 图书馆模块版；+52 品类白名单修复已上线）', () {
+  test('源码级锁④：版号 4.5.5+54（V4.5.4 图书馆模块版；+52 品类白名单修复已上线）', () {
     final pubspec = File('pubspec.yaml').readAsStringSync();
-    expect(pubspec, contains('version: 4.5.4+53'));
+    expect(pubspec, contains('version: 4.5.5+54'));
     expect(pubspec, contains('name: home_inventory'),
         reason: 'pubspec name 是 Dart 包名，刻意不动（改动=全仓 import 连锁）');
   });

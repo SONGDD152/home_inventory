@@ -117,9 +117,9 @@ void main() {
       expect(uiSrc.contains('WardrobeCatalog.clothesSubCategories'), isTrue);
     });
 
-    test('⑥ 版号锁：pubspec 4.5.4+53（+53 图书馆模块版，+52 品类白名单修复已上线）', () {
+    test('⑥ 版号锁：pubspec 4.5.5+54（+53 图书馆模块版，+52 品类白名单修复已上线）', () {
       final pubspec = File('pubspec.yaml').readAsStringSync();
-      expect(pubspec, contains('version: 4.5.4+53'));
+      expect(pubspec, contains('version: 4.5.5+54'));
     });
   });
 }

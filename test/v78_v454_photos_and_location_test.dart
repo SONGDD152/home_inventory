@@ -165,8 +165,8 @@ void main() {
         reason: '推荐套装仍走共用渲染器');
   });
 
-  test('⑧ 版号锁：4.5.5+54（照片与推荐位置并入未上线版，不升号）', () {
+  test('⑧ 版号锁：4.5.6+55（照片与推荐位置并入未上线版，不升号）', () {
     expect(File('pubspec.yaml').readAsStringSync(),
-        contains('version: 4.5.5+54'));
+        contains('version: 4.5.6+55'));
   });
 }

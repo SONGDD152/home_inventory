@@ -593,6 +593,35 @@ class DailyReportService {
     return all.where((i) => i.isInAgenda(basis)).toList();
   }
 
+  /// V4.5.6（+55）：**已完成记录归档**——按完成日期查某天勾掉的待办。
+  ///
+  /// ## 口径（PM 拍板）
+  ///
+  /// - 完成当天：仍在催办区显示「已完成」态（[TodoAgenda.isInAgenda] 第③条）；
+  /// - 跨到第二天：完成日期 ≠ 当天 → 自动从催办区隐藏（第⓪条），**静默**，不弹提示；
+  /// - 移出的项**不是删除**：`todo_states.done_at` 原样保留，这里按日期查得回；
+  /// - 日报「已完成」统计不变——本方法与 `loadFourSections().done` **同源**
+  ///   （都用 `_loadAllItems()` + `dateOnly(doneAt)==dateOnly(date)`），
+  ///   归档只是「查看入口」，不新写任何状态。
+  ///
+  /// 数据源是 [todoSources] 配对后的条目。注意：`todo_states` 是完成的权威源，
+  /// 但源条目若已消失（借出已归还 → `LoanDueReminderSource` 跳过、
+  /// 仓储状态已变更 → 不再超阈值），从源侧就查不到——这是既有边界。
+  /// 归档以「界面上还能认出的已完成项」为准，与日报完成段逐条一致。
+  Future<List<TodoAgendaItem>> loadDoneArchive(DateTime date) async {
+    final all = await _loadAllItems();
+    final day = TodoAgenda.dateOnly(date.millisecondsSinceEpoch);
+    final done = all
+        .where((i) =>
+            i.isDone &&
+            i.doneAt != null &&
+            TodoAgenda.dateOnly(i.doneAt!) == day)
+        .toList();
+    // 完成时间倒序（最近勾的在前），与归档「按日期查」的直觉一致。
+    done.sort((a, b) => (b.doneAt ?? 0).compareTo(a.doneAt ?? 0));
+    return done;
+  }
+
   /// V4.1.4：日报导出四区（纯导出层，界面两框不动）。
   ///
   /// 四段顺序：今日待办未完成 → 今日进行中 → 今日完成 → 明日前瞻。

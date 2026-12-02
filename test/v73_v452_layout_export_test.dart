@@ -265,9 +265,9 @@ void main() {
   });
 
   group('V73-+51 版号锁', () {
-    test('pubspec 4.5.5+54（+52 品类白名单修复、+51 布局与日报导出版已上线）', () {
+    test('pubspec 4.5.6+55（+52 品类白名单修复、+51 布局与日报导出版已上线）', () {
       final pubspec = File('pubspec.yaml').readAsStringSync();
-      expect(pubspec, contains('version: 4.5.5+54'));
+      expect(pubspec, contains('version: 4.5.6+55'));
     });
   });
 }

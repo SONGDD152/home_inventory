@@ -288,7 +288,7 @@ void main() {
 
     test('⑰ 版号锁 +53', () {
       final pubspec = File('pubspec.yaml').readAsStringSync();
-      expect(pubspec, contains('version: 4.5.5+54'));
+      expect(pubspec, contains('version: 4.5.6+55'));
       final data = codeOnly('lib/data/library_database.dart');
       expect(data, contains('static const int version = 1'));
       expect(data, contains("static const String fileName = 'library.db'"));

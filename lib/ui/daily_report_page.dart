@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../data/backup_gateway.dart';
 import '../data/daily_report_service.dart';
+import '../domain/todo_agenda.dart';
 import 'text_length_hint.dart';
 
 /// V4.0：日报页（查看 / 编辑 / 导出）。
@@ -37,6 +38,10 @@ class _DailyReportPageState extends State<DailyReportPage> {
   bool _busy = false;
   // V4.5.2（+51）：日报/周报/月报/年报切换，默认日报（旧行为不变）。
   ReportPeriod _period = ReportPeriod.day;
+  // V4.5.6（+55）：已完成记录归档面板（只读按日期查，不弹提示、不改状态）。
+  bool _showDoneArchive = false;
+  List<TodoAgendaItem> _doneArchive = const <TodoAgendaItem>[];
+  bool _archiveLoading = false;
 
   BackupGateway get _gateway => widget.gateway ?? SystemBackupGateway();
 
@@ -93,6 +98,28 @@ class _DailyReportPageState extends State<DailyReportPage> {
     if (picked == null) return;
     setState(() => _date = picked);
     await _load();
+    // V4.5.6（+55）：归档面板开着时同步刷新归档（同日期，保持一致）。
+    if (_showDoneArchive) await _loadDoneArchive();
+  }
+
+  /// V4.5.6（+55）：打开/关闭「已完成记录」归档面板。
+  ///
+  /// 只读查看：按当前 [_date] 查那天勾掉的待办，静默处理，不弹提示、
+  /// 不改任何状态（日报完成量统计也不受影响）。
+  Future<void> _toggleDoneArchive() async {
+    final next = !_showDoneArchive;
+    setState(() => _showDoneArchive = next);
+    if (next) await _loadDoneArchive();
+  }
+
+  Future<void> _loadDoneArchive() async {
+    setState(() => _archiveLoading = true);
+    final items = await widget.service.loadDoneArchive(_date);
+    if (!mounted) return;
+    setState(() {
+      _doneArchive = items;
+      _archiveLoading = false;
+    });
   }
 
   /// V4.5.2（+51）：导出日期选择——与「查看日期」分开，
@@ -179,12 +206,94 @@ class _DailyReportPageState extends State<DailyReportPage> {
     setState(() => _busy = false);
   }
 
+  /// V4.5.6（+55）：已完成记录面板。
+  ///
+  /// 「完成日期 = [_date]」的待办清单，隔天从催办区移出的项在这里按日期找回。
+  /// 只读：不提供勾选/恢复入口（PM 口径「嫌复杂就只留查看」），
+  /// 静默：无 SnackBar、无气泡，不改变任何状态。
+  Widget _doneArchivePanel() {
+    final day = DailyReportService.formatDate(_date);
+    return Container(
+      key: const Key('done_archive_panel'),
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: Colors.green.shade50,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: Colors.green.shade200),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Icon(Icons.archive_outlined,
+                  size: 16, color: Colors.green.shade700),
+              const SizedBox(width: 6),
+              Text('已完成记录 · $day',
+                  key: const Key('done_archive_title'),
+                  style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.green.shade800)),
+            ],
+          ),
+          const SizedBox(height: 6),
+          if (_archiveLoading)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 6),
+              child: Text('加载中…', key: Key('done_archive_loading')),
+            )
+          else if (_doneArchive.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 6),
+              child: Text('这天没有已完成的记录。',
+                  key: Key('done_archive_empty'),
+                  style: TextStyle(fontSize: 12, color: Colors.grey)),
+            )
+          else
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 168),
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    for (var i = 0; i < _doneArchive.length; i++)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 3),
+                        child: Text(
+                          '· ${_doneArchive[i].entry.title} · '
+                          '${DailyReportService.formatTime(_doneArchive[i].doneAt)} · '
+                          '${_doneArchive[i].sourceDisplayName}',
+                          key: Key('done_archive_item_$i'),
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
         title: const Text('日报'),
         actions: <Widget>[
+          // V4.5.6（+55）：已完成记录入口（隔天移出的项在这里按日期找回）。
+          IconButton(
+            key: const Key('report_done_archive'),
+            tooltip: '已完成记录',
+            onPressed: _loading ? null : _toggleDoneArchive,
+            icon: Icon(_showDoneArchive
+                ? Icons.archive
+                : Icons.archive_outlined),
+          ),
           IconButton(
             key: const Key('report_pick_date'),
             tooltip: '选日期',
@@ -220,6 +329,8 @@ class _DailyReportPageState extends State<DailyReportPage> {
                   Text(DailyReportService.periodTitle(_period, _date),
                       key: const Key('report_date_label')),
                   const SizedBox(height: 8),
+                  // V4.5.6（+55）：已完成记录归档面板（只读、按日期查、静默）。
+                  if (_showDoneArchive) _doneArchivePanel(),
                   Expanded(
                     child: TextField(
                       key: const Key('report_content'),

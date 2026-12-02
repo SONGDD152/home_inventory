@@ -158,7 +158,7 @@ void main() {
 
     test('⑮ 版号锁 +54（V4.5.5 图书馆体验重构版）', () {
       final pubspec = File('pubspec.yaml').readAsStringSync();
-      expect(pubspec, contains('version: 4.5.5+54'));
+      expect(pubspec, contains('version: 4.5.6+55'));
       expect(pubspec, isNot(contains('version: 4.5.4+53')));
     });
   });

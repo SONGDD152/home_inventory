@@ -85,8 +85,8 @@ void main() {
     expect(find.byKey(const Key('overview_page')), findsNothing);
   });
 
-  test('⑤ 版号锁：4.5.5+54（首屏改动并入未上线版本，不升号）', () {
+  test('⑤ 版号锁：4.5.6+55（首屏改动并入未上线版本，不升号）', () {
     final pubspec = File('pubspec.yaml').readAsStringSync();
-    expect(pubspec, contains('version: 4.5.5+54'));
+    expect(pubspec, contains('version: 4.5.6+55'));
   });
 }

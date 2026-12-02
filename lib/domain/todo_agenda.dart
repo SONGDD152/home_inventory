@@ -85,7 +85,7 @@ class TodoAgenda {
         .millisecondsSinceEpoch;
     final dayStart =
         DateTime(date.year, date.month, date.day).millisecondsSinceEpoch;
-    // ⓪ **已完成、且不是在这一天处理的 → 不进该日催办区**。
+    // ⓪ **已完成、且完成日期 ≠ 判定日 → 不进该日催办区**。
     //
     // ## 为什么要有这一条（V4.1 批次 4 · 元宝裁定②甲方案的配套）
     //
@@ -96,9 +96,24 @@ class TodoAgenda {
     // 那是「未完成条目的留置规则」被套到了「已完成的历史」上——
     // 得在这里挡掉：已处理过的事不该继续占催办位。
     //
-    // **处理时间落在当天的仍然进**（日报要看「今天做完了什么」，
-    // 见下面第 ③ 条）。
-    if (doneAt != null && doneAt < dayStart) return false;
+    // ## V4.5.6（+55）PM 口径收紧：完成日期 ≠ 今天即隐藏
+    //
+    // 旧口径 `doneAt < dayStart` 只挡「完成时间早于今天零点」，
+    // 对「完成时间落在未来」（系统时间回拨后完成、跨时区等边界）
+    // 会漏挡——那条会经第 ①/② 条回到催办区。PM 明确口径为
+    // 「**完成日期 ≠ 今天即隐藏**」，故改为按自然日**不相等**判定：
+    // 完成日 < 今天、完成日 > 今天 都隐藏，只有完成日 == 今天才留。
+    //
+    // 「每次打开按当天重新过滤」天然成立——[date] 每次传入当天，
+    // 不依赖 App 是否在跨零点时开着（无需定时器补算）。
+    //
+    // **处理日期落在判定日的仍然进**（日报要看「今天做完了什么」，
+    // 见下面第 ③ 条）。日报「已完成」段独立按 `dateOnly(doneAt)==当天`
+    // 统计（见 DailyReportService.loadFourSections），不受本条过滤影响。
+    if (doneAt != null &&
+        dateOnly(doneAt) != dateOnly(date.millisecondsSinceEpoch)) {
+      return false;
+    }
     // ① 原到期日 ≤ 该日末（到期当天 / 已逾期）。
     if (sourceDueAt != null && sourceDueAt <= endOfDay) return true;
     // ② 延期后的下一次提示日 ≤ 该日末。

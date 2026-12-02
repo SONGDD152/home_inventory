@@ -437,7 +437,7 @@ void main() {
       expect(overviewSrc.contains("'bedding_set': '床单被套'"), isTrue);
       // 版号。
       final pubspec = File('pubspec.yaml').readAsStringSync();
-      expect(pubspec, contains('version: 4.5.5+54'));
+      expect(pubspec, contains('version: 4.5.6+55'));
     });
 
     test('⑭ 红线锁：床品独立库不入域枚举/不注册 hub/不入 InventoryDomain',

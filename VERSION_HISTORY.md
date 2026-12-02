@@ -1432,7 +1432,7 @@ APK 存名 `home-inventory-v414.apk`，直链带 sharecode；二维码 516×516 
 - 部署：**PM 2026-12-01 23:05 放行上线**（此前「先别上线」解除）；站点覆盖发布成功，分享链接不变 `https://home-inventory-apk-14912.app.workbuddy.host/?sharecode=P4WQ4OYEZN`。上线后 curl 核验：页面含 `4.5.4` 文案与 `home-inventory-v454.apk?sharecode=P4WQ4OYEZN` 直链；线上 APK sha256 `bb101538b154bd6a476fe8f1af34b375a14bff0921385a163ef548cac6ad0499`、59,543,480 字节与本地/台账逐字一致；二维码 516×516 + zxingcpp 解码一致并交付 PM。本地留档：v453 旧页备份 index-v453-backup.html、v449 APK 归档 apk_archive/（目录 282M）。
 - **真机签=PM，AI 不代签**：+53 待 PM 重点验收三处（遍数自动算准不准、刷新后分区展示清不清晰、折叠展开顺不顺手）；+52/+51/+50/+49/+48/+47/+46/+45/+44 续验。
 
-## V4.5.5（+54）· 图书馆体验重构版（2026-12-02，待 PM 放行上线）
+## V4.5.5（+54）· 图书馆体验重构版（2026-12-02，已上线核验）
 
 - 需求：PM 回执「图书馆模块改造（承接仓储 V3.7 同构口径）」五条——① 列表撤两列网格改单列纵向卡片（左封面 1:1.4 圆角不变形 + 右书名两行加粗/作者单行灰/状态胶囊绿橙灰 + 轻箭头，整卡可点，米白底绿点缀白底圆角轻阴影，对齐衣橱/仓储物品卡）；② 详情取消居中 modal 改全屏 push 页（返回箭头+书名+更多、大封面可点放大、状态四按钮横排不折行点即切留痕、遍数记录、关联条目、底部返回/记笔记/更新进度，全屏滚动不卡）；③ 语音/搜索命中书名作者直接进全屏详情；④ 关联条目点击跳知识库；⑤ 封面拍照（沿用 image_picker 存本地）。附两张真机截图（旧网格列表 + 旧 modal 详情）。
 - versionCode=54 / versionName=4.5.5；+53 已上线故升号，未做同号热修。**改动仅 UI 层**：`lib/ui/library_page.dart` 重写（_bookCard 单列、_BookDetailPage 全屏、_chooseCover 拍照/相册、_openExactMatch 直达、statusColor 四色）；`lib/ui/knowledge_page.dart` 构造 LibraryPage 注入 `onOpenEntry`（切页签 1 + `_openEntryDetail`）；pubspec 版号。**数据层零改动**（library.db v1 三表/遍数纯函数/快照刷新/七域备份/完整性校验全沿用 +53），覆盖安装数据保留。
@@ -1440,5 +1440,5 @@ APK 存名 `home-inventory-v414.apk`，直链带 sharecode；二维码 516×516 
 - 兼容：旧 key（library_grid/detail_dialog/next_round/entry_* 三区折叠）全保留但语义升级；onOpenEntry null 时只 pop 不跳；libraryStore null 时页签仍 3 个。pubspec.lock 零变动（lifecycle override 未受影响）。
 - 测试：新增 v80 十五条（单列/全屏/状态色/拍照/直达/跳知识库/数据层零改动/版号锁源码级）；改写 v51/v53/v65/v67/v73/v75/v76/v77/v78 九处版号锁 +54（15 处字符串、行数一条未删）；**全量 958/958 全绿**（943 旧 + 15 新），analyze 0 error / 0 warning（23 条既有 info 基线，未新增）。
 - aapt2 实测（最终包）：versionCode=54 versionName=4.5.5；59,576,484 字节（56.8MB）；sha256 `485ce9619f2c1c66154b7094ad3102d9f4b8c7c1c6d2e4d8fa96d9f07f5c40b2`；签名 c1647f33… 不变，可覆盖安装。
-- 部署：本地已备 v454 旧页备份 index-v454-backup.html、v455 APK 入站、下载页改 V4.5.5（历史区补 v454 条目、近五版改 V4.5.1~V4.5.5）、二维码 516×516 + zxingcpp 解码一致、简报 `简报_V455图书馆体验重构版_一键复制.html`。**本次回执未要求上线，线上仍 V4.5.4，待 PM 放行后再部署 + curl 核验。**
+- 部署：**PM 2026-12-02 13:32 拍板「现在上线 V4.5.5」，已正式覆盖发布**。站点部署返回 shareLink=https://home-inventory-apk-14912.app.workbuddy.host/?sharecode=P4WQ4OYEZN（链接不变）、verified=true。线上 curl 核验（带 t=20261202 破缓存）：`<title>`=小本本 V4.5.5、主下载按钮=`home-inventory-v455.apk?sharecode=P4WQ4OYEZN`、页面 sha 文案与实包一致；线上 APK 实测 59,576,484 字节 / sha256 `485ce9619f2c1c66154b7094ad3102d9f4b8c7c1c6d2e4d8fa96d9f07f5c40b2` / aapt2 versionCode=54 versionName=4.5.5 / 签名 c1647f33…，与本地包、台账三方逐字一致。二维码 516×516 + zxingcpp 解码 = 分享链接，已交付 PM。本地留档：v454 旧页备份 index-v454-backup.html、简报 `简报_V455图书馆体验重构版_一键复制.html`。
 - **真机签=PM，AI 不代签**：+54 待 PM 验收五条（单列卡片手感、全屏详情与四按钮不折行、底部三键、搜到直达+跳知识库、封面拍照）；+53 三处与仓储四页签续验。
